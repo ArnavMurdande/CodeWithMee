@@ -3,7 +3,7 @@ name: Quality and security
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, mobile/codewithmee-v5]
   workflow_dispatch:
 
 permissions:
@@ -29,9 +29,7 @@ jobs:
           package-manager-cache: false
       - name: Install exact dependencies
         run: |
-          npm ci
-          npm --prefix client ci
-          npm --prefix server ci
+          bash scripts/cloud-setup.sh
       - name: Verify runtime and formatting
         run: |
           npm run preflight
