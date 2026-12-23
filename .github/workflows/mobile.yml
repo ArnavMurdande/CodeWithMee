@@ -1,0 +1,24 @@
+name: Mobile development checks
+on:
+  push:
+    branches: [mobile/codewithmee-v5]
+  pull_request:
+    branches: [mobile/codewithmee-v5]
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Set up the cloud environment
+        run: bash scripts/cloud-setup.sh
+      - name: Run the mobile development checks
+        run: bash scripts/cloud-check.sh
