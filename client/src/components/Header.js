@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import defaultAvatarUrl from '../assets/images/default-avatar.svg';
-import { assetUrl } from '../lib/api';
+import apiClient, { assetUrl } from '../lib/api';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import ProfileDropdown from './ProfileDropdown';
@@ -124,6 +124,7 @@ const Header = () => {
   const auth = useContext(AuthContext);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [profilePicUrl, setProfilePicUrl] = useState(defaultAvatarUrl);
+  const [hasProviderWorkspace, setHasProviderWorkspace] = useState(false);
   const profileRef = useRef(null);
 
   // Close dropdown when clicking outside
@@ -168,6 +169,25 @@ const Header = () => {
       setProfilePicUrl(defaultAvatarUrl);
     }
   }, [auth.user]);
+
+  useEffect(() => {
+    if (!auth.isAuthenticated || !auth.user?.emailVerified) {
+      setHasProviderWorkspace(false);
+      return;
+    }
+    let active = true;
+    apiClient
+      .get('/api/v1/organizations')
+      .then((response) => {
+        if (active) setHasProviderWorkspace((response.data.organizations || []).length > 0);
+      })
+      .catch(() => {
+        if (active) setHasProviderWorkspace(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.isAuthenticated, auth.user?.emailVerified]);
 
   const handleLogout = () => {
     auth.logout();
@@ -218,7 +238,15 @@ const Header = () => {
                 {item.label}
               </NavLink>
             ))}
-            {auth.user?.platformRole === 'superadmin' && (
+            {hasProviderWorkspace && (
+              <NavLink
+                to="/provider"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                Provider
+              </NavLink>
+            )}
+            {['superadmin', 'moderator'].includes(auth.user?.platformRole) && (
               <NavLink
                 to="/admin"
                 className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
@@ -274,7 +302,16 @@ const Header = () => {
               <span className="dock-icon">{item.icon}</span>
             </NavLink>
           ))}
-          {auth.user?.platformRole === 'superadmin' && (
+          {hasProviderWorkspace && (
+            <NavLink
+              to="/provider"
+              aria-label="Provider"
+              className={({ isActive }) => `dock-item ${isActive ? 'active' : ''}`}
+            >
+              <span className="dock-icon">{Icons.Courses}</span>
+            </NavLink>
+          )}
+          {['superadmin', 'moderator'].includes(auth.user?.platformRole) && (
             <NavLink
               to="/admin"
               aria-label="Admin"

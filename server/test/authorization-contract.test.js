@@ -311,7 +311,27 @@ test('platform administration is independent from tenant data and break-glass is
     permission: PERMISSION.PLATFORM_ROLE_MANAGE,
     principal: principal({ platformRole: PLATFORM_ROLE.MODERATOR }),
   });
-  assert.equal(moderatorRoleGrant.reason, AUTHORIZATION_REASON.DENY_BY_DEFAULT);
+  assert.equal(moderatorRoleGrant.allowed, true);
+
+  const moderatorOrgReview = evaluatePermission({
+    context: { organization: { id: 'organization-1' }, recentAuthentication: true },
+    permission: PERMISSION.ORGANIZATION_VERIFICATION_REVIEW,
+    principal: principal({ platformRole: PLATFORM_ROLE.MODERATOR }),
+  });
+  assert.equal(moderatorOrgReview.reason, AUTHORIZATION_REASON.DENY_BY_DEFAULT);
+
+  const supportRoleGrant = evaluatePermission({
+    context: { recentAuthentication: true },
+    permission: PERMISSION.PLATFORM_ROLE_MANAGE,
+    principal: principal({ platformRole: PLATFORM_ROLE.SUPPORT }),
+  });
+  assert.equal(supportRoleGrant.reason, AUTHORIZATION_REASON.DENY_BY_DEFAULT);
+
+  const supportContentMod = evaluatePermission({
+    permission: PERMISSION.CONTENT_MODERATE,
+    principal: principal({ platformRole: PLATFORM_ROLE.SUPPORT }),
+  });
+  assert.equal(supportContentMod.allowed, true);
 
   const breakGlassWithoutRecentAuth = evaluatePermission({
     permission: PERMISSION.BREAK_GLASS_REQUEST,

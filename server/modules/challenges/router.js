@@ -60,7 +60,10 @@ function createChallengeRouter(options = {}) {
   // GET /api/v1/challenges/:challengeId - Learner challenge view (hidden test cases redacted)
   router.get('/:challengeId', optionalAuth, async (req, res, next) => {
     try {
-      const dto = await service.getChallengeForLearner(req.params.challengeId, req.user?.id || null);
+      const dto = await service.getChallengeForLearner(
+        req.params.challengeId,
+        req.user?.id || null,
+      );
       res.json(dto);
     } catch (error) {
       if (isChallengeError(error)) {
@@ -75,7 +78,8 @@ function createChallengeRouter(options = {}) {
       await service.archiveChallenge(req.user.id, req.params.challengeId);
       res.status(204).end();
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });
@@ -84,16 +88,20 @@ function createChallengeRouter(options = {}) {
     try {
       res.json(await service.toggleBookmark(req.user.id, req.params.challengeId));
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });
 
   router.post('/:challengeId/reactions/:kind', authMiddleware, async (req, res, next) => {
     try {
-      res.json(await service.reactToChallenge(req.user.id, req.params.challengeId, req.params.kind));
+      res.json(
+        await service.reactToChallenge(req.user.id, req.params.challengeId, req.params.kind),
+      );
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });
@@ -103,48 +111,81 @@ function createChallengeRouter(options = {}) {
       const created = await service.addComment(req.user.id, req.params.challengeId, req.body?.text);
       res.status(201).json(created);
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });
 
   router.post('/:challengeId/comments/:commentId/reply', authMiddleware, async (req, res, next) => {
     try {
-      const created = await service.addComment(req.user.id, req.params.challengeId, req.body?.text, req.params.commentId);
+      const created = await service.addComment(
+        req.user.id,
+        req.params.challengeId,
+        req.body?.text,
+        req.params.commentId,
+      );
       res.status(201).json(created);
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });
 
-  router.post('/:challengeId/comments/:commentId/reactions/:kind', authMiddleware, async (req, res, next) => {
-    try {
-      await service.reactToComment(req.user.id, req.params.challengeId, req.params.commentId, req.params.kind);
-      res.status(204).end();
-    } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
-      next(error);
-    }
-  });
+  router.post(
+    '/:challengeId/comments/:commentId/reactions/:kind',
+    authMiddleware,
+    async (req, res, next) => {
+      try {
+        await service.reactToComment(
+          req.user.id,
+          req.params.challengeId,
+          req.params.commentId,
+          req.params.kind,
+        );
+        res.status(204).end();
+      } catch (error) {
+        if (isChallengeError(error))
+          return res.status(error.status).json({ error: { code: error.code } });
+        next(error);
+      }
+    },
+  );
 
   router.post('/:challengeId/comments/:commentId/award', authMiddleware, async (req, res, next) => {
     try {
-      await service.reactToComment(req.user.id, req.params.challengeId, req.params.commentId, 'award', req.body?.awardType);
+      await service.reactToComment(
+        req.user.id,
+        req.params.challengeId,
+        req.params.commentId,
+        'award',
+        req.body?.awardType,
+      );
       res.status(204).end();
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });
 
   router.delete('/:challengeId/comments/:commentId', authMiddleware, async (req, res, next) => {
     try {
-      const role = String(req.identityAuthentication?.user?.platformRole || '').toUpperCase();
-      await service.removeComment(req.user.id, req.params.challengeId, req.params.commentId, ['SUPERADMIN', 'MODERATOR'].includes(role));
+      const user = req.identityAuthentication?.user || {
+        id: req.user.id,
+        platformRole:
+          req.identityAuthentication?.principal?.platformRole ||
+          req.identityAuthentication?.user?.platformRole ||
+          'learner',
+      };
+      await service.removeComment(user, req.params.challengeId, req.params.commentId, {
+        reason: req.body?.reason,
+      });
       res.status(204).end();
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });
@@ -181,7 +222,8 @@ function createChallengeRouter(options = {}) {
     try {
       res.json(await service.submitForReview(req.user.id, req.params.challengeId));
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });
@@ -190,7 +232,8 @@ function createChallengeRouter(options = {}) {
     try {
       res.json(await service.retireChallenge(req.user.id, req.params.challengeId));
     } catch (error) {
-      if (isChallengeError(error)) return res.status(error.status).json({ error: { code: error.code } });
+      if (isChallengeError(error))
+        return res.status(error.status).json({ error: { code: error.code } });
       next(error);
     }
   });

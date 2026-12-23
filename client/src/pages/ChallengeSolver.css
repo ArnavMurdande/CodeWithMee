@@ -360,7 +360,11 @@
 
 .submit-btn:hover {
   transform: translateY(-1px);
-  background: linear-gradient(135deg, var(--cwm-theme-primary, #6366f1), var(--cwm-theme-secondary, #8b5cf6));
+  background: linear-gradient(
+    135deg,
+    var(--cwm-theme-primary, #6366f1),
+    var(--cwm-theme-secondary, #8b5cf6)
+  );
   color: #ffffff;
   box-shadow: 0 6px 20px color-mix(in srgb, var(--cwm-theme-primary, #6366f1) 45%, transparent);
 }
@@ -685,7 +689,8 @@
 }
 
 /* Cyan highlight — only DIRECT children's curves branching off the hovered thread line */
-.comments-section .comment-left-col:has(.thread-line-container:hover)
+.comments-section
+  .comment-left-col:has(.thread-line-container:hover)
   + .comment-right-col
   > .comment-replies
   > .reddit-comment.nested
@@ -734,6 +739,16 @@
   word-break: break-word;
 }
 
+.comment-text.comment-tombstone {
+  color: rgba(255, 255, 255, 0.4);
+  font-style: italic;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 0.35rem 0.65rem;
+  border-radius: 6px;
+  border-left: 2px solid rgba(255, 255, 255, 0.15);
+  margin: 0.35rem 0 0.5rem;
+}
+
 /* ===== ACTION BAR ===== */
 .comment-action-bar {
   display: flex;
@@ -746,31 +761,39 @@
 .action-btn {
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.45);
   cursor: pointer;
   font-size: 0.75rem;
-  font-weight: 700;
-  padding: 0.3rem 0.5rem;
-  border-radius: 18px;
-  display: flex;
+  font-weight: 600;
+  padding: 0.3rem 0.55rem;
+  border-radius: 9999px;
+  display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  line-height: 1;
   transition: all 0.15s ease;
   font-family: inherit;
+  white-space: nowrap;
 }
 
 .action-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .action-btn svg {
   flex-shrink: 0;
+  display: block;
+}
+
+.action-btn-text {
+  display: inline-block;
+  line-height: 1;
 }
 
 /* Collapse button */
 .collapse-btn {
-  padding: 0.2rem;
+  padding: 0.25rem;
   border-radius: 50%;
   margin-right: 0.15rem;
 }
@@ -782,7 +805,7 @@
 /* Vote buttons */
 .vote-up,
 .vote-down {
-  padding: 0.2rem 0.15rem;
+  padding: 0.25rem 0.2rem;
   border-radius: 4px;
 }
 
@@ -812,20 +835,30 @@
   color: #7193ff;
 }
 
-/* Spacer between Share and Delete */
-.action-spacer {
-  width: 12px;
-  flex-shrink: 0;
-}
-
-/* Delete button — higher specificity to override .action-btn:hover background */
+/* Delete / Remove comment button */
+.action-btn.comment-delete-btn,
 .action-btn.delete-btn {
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.45);
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.3rem 0.55rem;
+  border-radius: 9999px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  box-shadow: none;
+  transform: none;
 }
 
+.action-btn.comment-delete-btn:hover,
 .action-btn.delete-btn:hover {
   color: #ff6b6b;
-  background: transparent;
+  background: rgba(255, 107, 107, 0.12);
+  transform: none;
+  box-shadow: none;
 }
 
 /* ===== AWARDS ===== */
@@ -1297,29 +1330,25 @@
     margin: 0.25rem 0 0.3rem;
   }
 
-  /* Compact action bar — wrap and show only icons on mobile */
+  /* Compact action bar — wrap cleanly on mobile */
   .comment-action-bar {
-    gap: 0;
+    gap: 0.3rem;
     flex-wrap: wrap;
   }
 
   .action-btn {
-    font-size: 0.65rem;
-    padding: 0.2rem 0.3rem;
+    font-size: 0.72rem;
+    padding: 0.25rem 0.45rem;
+    gap: 0.25rem;
   }
 
-  /* Hide text labels in action buttons, keep only icons */
-  .comment-action-bar .action-btn {
-    gap: 0.15rem;
+  .action-btn-text {
+    display: inline-block;
   }
 
   .vote-count {
-    font-size: 0.65rem;
-    min-width: 10px;
-  }
-
-  .action-spacer {
-    width: 4px;
+    font-size: 0.7rem;
+    min-width: 12px;
   }
 
   /* Award picker compact for mobile */
@@ -1462,23 +1491,23 @@
     border-bottom-left-radius: 6px;
   }
 
-  /* Hide action button text labels, keep only icons */
+  .comment-action-bar {
+    gap: 0.25rem;
+    flex-wrap: wrap;
+  }
+
   .comment-action-bar .action-btn {
-    font-size: 0;
-    padding: 0.25rem;
-    gap: 0;
+    font-size: 0.68rem;
+    padding: 0.22rem 0.4rem;
+    gap: 0.25rem;
   }
 
   .comment-action-bar .action-btn svg {
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
   }
 
   .vote-count {
-    font-size: 0.6rem;
-  }
-
-  .action-spacer {
-    width: 2px;
+    font-size: 0.65rem;
   }
 }

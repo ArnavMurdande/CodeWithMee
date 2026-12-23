@@ -46,7 +46,17 @@ const schemas = Object.freeze({
   ThemePreferences: objectSchema(
     {
       preset: {
-        enum: ['ocean', 'midnight', 'aurora', 'sunset', 'nebula', 'forest', 'monochrome', 'ember', 'custom'],
+        enum: [
+          'ocean',
+          'midnight',
+          'aurora',
+          'sunset',
+          'nebula',
+          'forest',
+          'monochrome',
+          'ember',
+          'custom',
+        ],
         type: 'string',
       },
       color1: { pattern: '^#[0-9A-Fa-f]{6}$', type: 'string' },
@@ -92,6 +102,9 @@ const schemas = Object.freeze({
     platformRole: { enum: Object.values(PLATFORM_ROLE), type: 'string' },
     revision: { minimum: 1, type: 'integer' },
     status: { enum: Object.values(USER_STATUS), type: 'string' },
+    suspendedAt: NULLABLE_DATE_TIME,
+    suspendedByUserId: { type: ['string', 'null'] },
+    suspensionExpiresAt: NULLABLE_DATE_TIME,
   }),
   AuditEvent: objectSchema(
     {
@@ -106,7 +119,7 @@ const schemas = Object.freeze({
       organizationId: { type: ['string', 'null'] },
       reason: { maxLength: 500, minLength: 1, type: 'string' },
       requestId: { type: ['string', 'null'] },
-      source: { enum: ['api', 'bootstrap_cli'], type: 'string' },
+      source: { enum: ['api', 'bootstrap_cli', 'system'], type: 'string' },
       targetUserId: { type: ['string', 'null'] },
     },
     [
@@ -136,6 +149,9 @@ const schemas = Object.freeze({
       id: UUID,
       platformRole: { enum: Object.values(PLATFORM_ROLE), type: 'string' },
       status: { enum: Object.values(USER_STATUS), type: 'string' },
+      suspendedAt: NULLABLE_DATE_TIME,
+      suspendedByUserId: { type: ['string', 'null'] },
+      suspensionExpiresAt: NULLABLE_DATE_TIME,
       username: { type: ['string', 'null'] },
     },
     [
@@ -437,6 +453,7 @@ const requestSchemas = Object.freeze({
   authorityStatusChange: {
     body: objectSchema(
       {
+        durationDays: { enum: [1, 3, 5, 7, 14, 30], type: 'integer' },
         reason: { maxLength: 500, minLength: 12, type: 'string' },
         revision: { minimum: 1, type: 'integer' },
         status: { enum: Object.values(USER_STATUS), type: 'string' },
@@ -580,6 +597,20 @@ const requestSchemas = Object.freeze({
     ),
     params: identifierParams(['reviewId']),
   },
+  providerStatus: {
+    body: objectSchema(
+      {
+        reason: { maxLength: 500, minLength: 12, type: 'string' },
+        status: { enum: ['approved', 'suspended'], type: 'string' },
+      },
+      ['reason', 'status'],
+    ),
+    params: identifierParams(['organizationId']),
+  },
+  organizationArchive: {
+    body: objectSchema({ reason: { maxLength: 500, minLength: 12, type: 'string' } }, ['reason']),
+    params: identifierParams(['organizationId']),
+  },
   organizationId: { params: identifierParams(['organizationId']) },
   organizationInvitation: {
     body: objectSchema(
@@ -647,7 +678,9 @@ const requestSchemas = Object.freeze({
         constraints: { type: 'string' },
         constraintsText: { type: 'string' },
         difficulty: { enum: ['easy', 'medium', 'hard'], type: 'string' },
-        hiddenTestCases: arrayOf(objectSchema({ expectedOutput: { type: 'string' }, input: { type: 'string' } })),
+        hiddenTestCases: arrayOf(
+          objectSchema({ expectedOutput: { type: 'string' }, input: { type: 'string' } }),
+        ),
         organizationId: UUID,
         referenceSolution: { type: 'string' },
         score: { maximum: 10, minimum: 1, type: 'integer' },
@@ -656,24 +689,32 @@ const requestSchemas = Object.freeze({
         starterTemplates: objectSchema({}, [], { additionalProperties: { type: 'string' } }),
         tags: arrayOf({ type: 'string' }),
         title: { minLength: 1, type: 'string' },
-        visibleTestCases: arrayOf(objectSchema({ expectedOutput: { type: 'string' }, input: { type: 'string' } })),
+        visibleTestCases: arrayOf(
+          objectSchema({ expectedOutput: { type: 'string' }, input: { type: 'string' } }),
+        ),
       },
       ['title'],
     ),
   },
   challengeRun: {
-    body: objectSchema({
-      code: { minLength: 1, type: 'string' },
-      customInput: { type: 'string' },
-      language: { minLength: 1, type: 'string' },
-    }, ['code', 'language']),
+    body: objectSchema(
+      {
+        code: { minLength: 1, type: 'string' },
+        customInput: { type: 'string' },
+        language: { minLength: 1, type: 'string' },
+      },
+      ['code', 'language'],
+    ),
     params: identifierParams(['challengeId']),
   },
   challengeSubmit: {
-    body: objectSchema({
-      code: { minLength: 1, type: 'string' },
-      language: { minLength: 1, type: 'string' },
-    }, ['code', 'language']),
+    body: objectSchema(
+      {
+        code: { minLength: 1, type: 'string' },
+        language: { minLength: 1, type: 'string' },
+      },
+      ['code', 'language'],
+    ),
     params: identifierParams(['challengeId']),
   },
   challengeSubmissionsList: {
@@ -701,31 +742,69 @@ const requestSchemas = Object.freeze({
     body: objectSchema({
       lastPositionSec: { minimum: 0, type: 'integer' },
       markComplete: { type: 'boolean' },
-      watchedIntervals: arrayOf(objectSchema({ endSec: { type: 'number' }, startSec: { type: 'number' } })),
+      watchedIntervals: arrayOf(
+        objectSchema({ endSec: { type: 'number' }, startSec: { type: 'number' } }),
+      ),
     }),
     params: identifierParams(['courseId', 'contentId']),
   },
   providerOrganization: { params: identifierParams(['organizationId']) },
   providerCourse: { params: identifierParams(['organizationId', 'courseId']) },
   providerCourseUser: { params: identifierParams(['organizationId', 'courseId', 'userId']) },
-  providerCourseEnrollment: { params: identifierParams(['organizationId', 'courseId', 'enrollmentId']) },
+  providerCourseEnrollment: {
+    params: identifierParams(['organizationId', 'courseId', 'enrollmentId']),
+  },
   providerCourseAttempt: { params: identifierParams(['organizationId', 'courseId', 'attemptId']) },
-  providerCourseSubmission: { params: identifierParams(['organizationId', 'courseId', 'submissionId']) },
+  providerCourseSubmission: {
+    params: identifierParams(['organizationId', 'courseId', 'submissionId']),
+  },
   providerPaymentOrder: { params: identifierParams(['organizationId', 'orderId']) },
-  courseInvitationToken: { params: objectSchema({ token: { minLength: 16, type: 'string' } }, ['token']) },
+  courseInvitationToken: {
+    params: objectSchema({ token: { minLength: 16, type: 'string' } }, ['token']),
+  },
   courseQuiz: { params: identifierParams(['courseId', 'quizId']) },
   courseAssignment: { params: identifierParams(['courseId', 'assignmentId']) },
   paymentOrder: { params: identifierParams(['orderId']) },
-  providerBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['organizationId']) },
-  providerCourseBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['organizationId', 'courseId']) },
-  providerCourseUserBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['organizationId', 'courseId', 'userId']) },
-  providerCourseEnrollmentBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['organizationId', 'courseId', 'enrollmentId']) },
-  providerCourseAttemptBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['organizationId', 'courseId', 'attemptId']) },
-  providerCourseSubmissionBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['organizationId', 'courseId', 'submissionId']) },
-  providerPaymentOrderBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['organizationId', 'orderId']) },
-  courseQuizBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['courseId', 'quizId']) },
-  courseAssignmentBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['courseId', 'assignmentId']) },
-  paymentOrderBody: { body: { additionalProperties: true, type: 'object' }, params: identifierParams(['orderId']) },
+  providerBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['organizationId']),
+  },
+  providerCourseBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['organizationId', 'courseId']),
+  },
+  providerCourseUserBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['organizationId', 'courseId', 'userId']),
+  },
+  providerCourseEnrollmentBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['organizationId', 'courseId', 'enrollmentId']),
+  },
+  providerCourseAttemptBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['organizationId', 'courseId', 'attemptId']),
+  },
+  providerCourseSubmissionBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['organizationId', 'courseId', 'submissionId']),
+  },
+  providerPaymentOrderBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['organizationId', 'orderId']),
+  },
+  courseQuizBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['courseId', 'quizId']),
+  },
+  courseAssignmentBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['courseId', 'assignmentId']),
+  },
+  paymentOrderBody: {
+    body: { additionalProperties: true, type: 'object' },
+    params: identifierParams(['orderId']),
+  },
 });
 
 const responseSchemas = Object.freeze({

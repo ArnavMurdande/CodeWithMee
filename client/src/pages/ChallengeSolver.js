@@ -53,7 +53,15 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
   const [replyText, setReplyText] = useState('');
   const [showAwardPicker, setShowAwardPicker] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [reactionState, setReactionState] = useState({ likes: comment.likes || [], dislikes: comment.dislikes || [] });
+  const [reactionState, setReactionState] = useState({
+    likes: comment.likes || [],
+    dislikes: comment.dislikes || [],
+  });
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteReasonError, setDeleteReasonError] = useState('');
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
 
   useEffect(() => {
     setReactionState({ likes: comment.likes || [], dislikes: comment.dislikes || [] });
@@ -67,16 +75,28 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
   const authorInitial = authorName.charAt(0).toUpperCase();
   const profilePic = comment.author?.profilePictureUrl;
 
+  const role = String(user?.platformRole || user?.role || '').toLowerCase();
+  const isPrivileged = ['superadmin', 'moderator', 'support'].includes(role);
+  const isAuthor = currentUserId === (comment.author?._id || comment.author?.id || comment.author);
+  const isDeleted = Boolean(comment.deletedAt || comment.deletionKind);
+  const canDelete = !isDeleted && (isAuthor || isPrivileged);
+
   const handleVote = async (isLike) => {
+    if (isDeleted) return;
     const route = isLike ? 'like' : 'dislike';
     const previous = reactionState;
     const likes = reactionState.likes.filter((id) => id !== currentUserId);
     const dislikes = reactionState.dislikes.filter((id) => id !== currentUserId);
-    const wasActive = (isLike ? reactionState.likes : reactionState.dislikes).includes(currentUserId);
+    const wasActive = (isLike ? reactionState.likes : reactionState.dislikes).includes(
+      currentUserId,
+    );
     if (!wasActive) (isLike ? likes : dislikes).push(currentUserId);
     setReactionState({ likes, dislikes });
     try {
-      await axios.post(`/api/v1/challenges/${challengeId}/comments/${comment._id}/reactions/${route}`, {});
+      await axios.post(
+        `/api/v1/challenges/${challengeId}/comments/${comment._id}/reactions/${route}`,
+        {},
+      );
       onAction({ silent: true });
     } catch (error) {
       setReactionState(previous);
@@ -86,7 +106,7 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
 
   const handleReplySubmit = async (e) => {
     e.preventDefault();
-    if (!replyText.trim()) return;
+    if (!replyText.trim() || isDeleted) return;
     try {
       await axios.post(`/api/v1/challenges/${challengeId}/comments/${comment._id}/reply`, {
         text: replyText,
@@ -100,6 +120,7 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
   };
 
   const handleAward = async (awardType) => {
+    if (isDeleted) return;
     try {
       await axios.post(`/api/v1/challenges/${challengeId}/comments/${comment._id}/award`, {
         awardType,
@@ -114,22 +135,53 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
   const handleShare = () => {
     const url = `${window.location.origin}/challenges/${challengeId}#comment-${comment._id}`;
     navigator.clipboard.writeText(url);
-    alert('Comment link copied to clipboard!');
+    setCopiedShare(true);
+    setTimeout(() => setCopiedShare(false), 2500);
   };
 
-  const handleDelete = async () => {
-    if (!window.confirm('Delete this comment? This cannot be undone.')) return;
+  const openDeleteModal = () => {
+    setDeleteReason('');
+    setDeleteReasonError('');
+    setShowDeleteModal(true);
+  };
+
+  const closeDeleteModal = () => {
+    if (deleteSubmitting) return;
+    setShowDeleteModal(false);
+    setDeleteReason('');
+    setDeleteReasonError('');
+  };
+
+  const handleDeleteSubmit = async (e) => {
+    e.preventDefault();
+    if (!isAuthor && isPrivileged) {
+      const reason = deleteReason.trim();
+      if (reason.length < 12) {
+        setDeleteReasonError(
+          'Enter at least 12 characters explaining why this comment is being removed.',
+        );
+        return;
+      }
+    }
+    setDeleteSubmitting(true);
     try {
-      await axios.delete(`/api/v1/challenges/${challengeId}/comments/${comment._id}`);
-      onAction();
+      await axios.delete(`/api/v1/challenges/${challengeId}/comments/${comment._id}`, {
+        data: { reason: deleteReason.trim() || undefined },
+      });
+      setShowDeleteModal(false);
+      setDeleteReason('');
+      onAction({ silent: true });
     } catch (error) {
       console.error('Failed to delete comment', error);
-      alert(error.response?.data?.msg || 'Failed to delete comment');
+      setDeleteReasonError(
+        error.response?.data?.error?.code === 'moderation_reason_required'
+          ? 'Enter at least 12 characters explaining why this comment is being removed.'
+          : 'The comment could not be deleted.',
+      );
+    } finally {
+      setDeleteSubmitting(false);
     }
   };
-
-  const isAuthor = currentUserId === (comment.author?._id || comment.author?.id || comment.author);
-  const canDelete = isAuthor || user?.role === 'superadmin' || user?.role === 'moderator';
 
   // Count awards by type
   const awardCounts = {};
@@ -165,7 +217,7 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
           <span className="comment-username">{authorName}</span>
           <span className="comment-separator">•</span>
           <span className="comment-time">{timeAgo(comment.createdAt)}</span>
-          {Object.keys(awardCounts).length > 0 && (
+          {!isDeleted && Object.keys(awardCounts).length > 0 && (
             <span className="comment-awards-inline">
               {Object.entries(awardCounts).map(([type, count]) => (
                 <span
@@ -183,114 +235,124 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
 
         {!collapsed ? (
           <>
-            <div className="comment-text">{comment.text}</div>
-            <div className="comment-action-bar">
-              <button
-                className="action-btn collapse-btn"
-                onClick={() => setCollapsed(true)}
-                title="Collapse thread"
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
+            <div className={`comment-text ${isDeleted ? 'comment-tombstone' : ''}`}>
+              {isDeleted ? <em>Comment removed by moderation.</em> : comment.text}
+            </div>
+            {!isDeleted && (
+              <div className="comment-action-bar">
+                <button
+                  className="action-btn collapse-btn"
+                  onClick={() => setCollapsed(true)}
+                  title="Collapse thread"
                 >
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="8" y1="12" x2="16" y2="12" />
-                </svg>
-              </button>
-              <button
-                className={`action-btn vote-up ${hasUpvoted ? 'voted-up' : ''}`}
-                onClick={() => handleVote(true)}
-                aria-label="Upvote"
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinejoin="round"
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="8" y1="12" x2="16" y2="12" />
+                  </svg>
+                </button>
+                <button
+                  className={`action-btn vote-up ${hasUpvoted ? 'voted-up' : ''}`}
+                  onClick={() => handleVote(true)}
+                  aria-label="Upvote"
                 >
-                  <path d="M12 5l-7 7h4.5v7h5v-7H19z" />
-                </svg>
-              </button>
-              <span
-                className={`vote-count ${netScore > 0 ? 'positive' : netScore < 0 ? 'negative' : ''}`}
-              >
-                {netScore}
-              </span>
-              <button
-                className={`action-btn vote-down ${hasDownvoted ? 'voted-down' : ''}`}
-                onClick={() => handleVote(false)}
-                aria-label="Downvote"
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinejoin="round"
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M12 5l-7 7h4.5v7h5v-7H19z" />
+                  </svg>
+                </button>
+                <span
+                  className={`vote-count ${netScore > 0 ? 'positive' : netScore < 0 ? 'negative' : ''}`}
                 >
-                  <path d="M12 19l7-7h-4.5V5h-5v7H5z" />
-                </svg>
-              </button>
-              <button className="action-btn" onClick={() => setShowReply(!showReply)}>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
+                  {netScore}
+                </span>
+                <button
+                  className={`action-btn vote-down ${hasDownvoted ? 'voted-down' : ''}`}
+                  onClick={() => handleVote(false)}
+                  aria-label="Downvote"
                 >
-                  <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
-                </svg>
-                Reply
-              </button>
-              <button className="action-btn" onClick={() => setShowAwardPicker(!showAwardPicker)}>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M12 19l7-7h-4.5V5h-5v7H5z" />
+                  </svg>
+                </button>
+                <button
+                  className="action-btn"
+                  onClick={() => setShowReply(!showReply)}
+                  type="button"
                 >
-                  <circle cx="12" cy="8" r="6" />
-                  <path d="M8.5 14L7 22l5-3 5 3-1.5-8" />
-                </svg>
-                Award
-              </button>
-              <button className="action-btn" onClick={handleShare}>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                  >
+                    <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+                  </svg>
+                  <span className="action-btn-text">Reply</span>
+                </button>
+                <button
+                  className="action-btn"
+                  onClick={() => setShowAwardPicker(!showAwardPicker)}
+                  type="button"
                 >
-                  <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8" />
-                  <polyline points="16 6 12 2 8 6" />
-                  <line x1="12" y1="2" x2="12" y2="15" />
-                </svg>
-                Share
-              </button>
-              {canDelete && (
-                <>
-                  <div className="action-spacer" />
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                  >
+                    <circle cx="12" cy="8" r="6" />
+                    <path d="M8.5 14L7 22l5-3 5 3-1.5-8" />
+                  </svg>
+                  <span className="action-btn-text">Award</span>
+                </button>
+                <button className="action-btn" onClick={handleShare} type="button">
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                  >
+                    <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8" />
+                    <polyline points="16 6 12 2 8 6" />
+                    <line x1="12" y1="2" x2="12" y2="15" />
+                  </svg>
+                  <span className="action-btn-text">{copiedShare ? 'Copied!' : 'Share'}</span>
+                </button>
+                {canDelete && (
                   <button
-                    className="action-btn delete-btn"
-                    onClick={handleDelete}
-                    title="Delete comment"
+                    className="action-btn comment-delete-btn"
+                    onClick={openDeleteModal}
+                    title={isAuthor ? 'Delete comment' : 'Moderate comment'}
+                    type="button"
                   >
                     <svg
                       width="14"
@@ -304,13 +366,13 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
                       <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6" />
                       <path d="M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2" />
                     </svg>
-                    Delete
+                    <span className="action-btn-text">{isAuthor ? 'Delete' : 'Remove'}</span>
                   </button>
-                </>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
-            {showAwardPicker && (
+            {showAwardPicker && !isDeleted && (
               <div className="award-picker">
                 {Object.entries(awardIcons).map(([type, { icon, label }]) => (
                   <button
@@ -326,7 +388,7 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
               </div>
             )}
 
-            {showReply && (
+            {showReply && !isDeleted && (
               <form onSubmit={handleReplySubmit} className="reply-form">
                 <textarea
                   aria-label={`Reply to ${authorName}`}
@@ -344,6 +406,89 @@ const Comment = ({ comment, challengeId, token, onAction, depth = 0 }) => {
                   </button>
                 </div>
               </form>
+            )}
+
+            {showDeleteModal && (
+              <AccessibleDialog
+                label={isAuthor ? 'Delete Comment' : 'Moderate Comment'}
+                onClose={closeDeleteModal}
+                overlayClassName="admin-audit-dialog-backdrop"
+                surfaceClassName="admin-audit-dialog"
+              >
+                <form onSubmit={handleDeleteSubmit}>
+                  <div className="admin-audit-dialog-heading">
+                    <div>
+                      <p className="admin-audit-kicker">
+                        {isAuthor ? 'Author Action' : 'Moderation Control'}
+                      </p>
+                      <h2>{isAuthor ? 'Delete Comment' : 'Remove Comment'}</h2>
+                    </div>
+                    <button
+                      aria-label="Close dialog"
+                      className="admin-audit-close"
+                      disabled={deleteSubmitting}
+                      onClick={closeDeleteModal}
+                      type="button"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <p className="admin-audit-description">
+                    {isAuthor
+                      ? 'Delete your comment? Any replies to your comment will remain preserved in the discussion tree.'
+                      : `Remove comment by ${authorName}? The text will be replaced with "Comment removed by moderation.", reactions will be cleared, and an immutable audit event will be recorded.`}
+                  </p>
+
+                  {!isAuthor && isPrivileged && (
+                    <>
+                      <label className="admin-audit-label" htmlFor="comment-delete-reason">
+                        Moderation Reason
+                      </label>
+                      <textarea
+                        aria-describedby="comment-delete-help comment-delete-error"
+                        autoFocus
+                        id="comment-delete-reason"
+                        maxLength="500"
+                        onChange={(e) => {
+                          setDeleteReason(e.target.value);
+                          if (deleteReasonError) setDeleteReasonError('');
+                        }}
+                        placeholder="Explain why this comment is being removed (minimum 12 characters)"
+                        rows="3"
+                        value={deleteReason}
+                      />
+                      <div className="admin-audit-field-meta">
+                        <span id="comment-delete-help">Minimum 12 characters required</span>
+                        <span>{deleteReason.trim().length}/500</span>
+                      </div>
+                    </>
+                  )}
+
+                  {deleteReasonError && (
+                    <p className="admin-audit-error" id="comment-delete-error" role="alert">
+                      {deleteReasonError}
+                    </p>
+                  )}
+
+                  <div className="admin-audit-dialog-actions">
+                    <button
+                      className="neo-button"
+                      disabled={deleteSubmitting}
+                      onClick={closeDeleteModal}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+                    <button className="neo-button danger" disabled={deleteSubmitting} type="submit">
+                      {deleteSubmitting
+                        ? 'Removing…'
+                        : isAuthor
+                          ? 'Delete Comment'
+                          : 'Remove Comment'}
+                    </button>
+                  </div>
+                </form>
+              </AccessibleDialog>
             )}
 
             {comment.replies && comment.replies.length > 0 && (
@@ -428,23 +573,26 @@ const ChallengeSolver = () => {
     c: 'bool solve(int nums[], int numsSize, int target) {\n    // Your code here\n    return false;\n}',
   };
 
-  const fetchChallenge = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) {
-      setIsLoading(true);
-      setLoadError(false);
-    }
-    try {
-      const res = await axios.get(`/api/v1/challenges/${id}`);
-      setChallenge(res.data);
-    } catch {
+  const fetchChallenge = useCallback(
+    async ({ silent = false } = {}) => {
       if (!silent) {
-        setLoadError(true);
-        setOutput('Error: Could not load the challenge.');
+        setIsLoading(true);
+        setLoadError(false);
       }
-    } finally {
-      if (!silent) setIsLoading(false);
-    }
-  }, [id, token]);
+      try {
+        const res = await axios.get(`/api/v1/challenges/${id}`);
+        setChallenge(res.data);
+      } catch {
+        if (!silent) {
+          setLoadError(true);
+          setOutput('Error: Could not load the challenge.');
+        }
+      } finally {
+        if (!silent) setIsLoading(false);
+      }
+    },
+    [id, token],
+  );
 
   const fetchSubmissions = useCallback(async () => {
     if (!user) return;
@@ -464,7 +612,12 @@ const ChallengeSolver = () => {
   useEffect(() => {
     const userId = user?.id || user?._id;
     const key = getUserStorageKey(userId, `challenge_draft_${id}_${language}`);
-    setCode(localStorage.getItem(key) || challenge?.starterTemplates?.[language] || boilerplate[language] || '');
+    setCode(
+      localStorage.getItem(key) ||
+        challenge?.starterTemplates?.[language] ||
+        boilerplate[language] ||
+        '',
+    );
   }, [challenge, language, id, user]);
 
   const updateCode = (value) => {
@@ -530,13 +683,16 @@ const ChallengeSolver = () => {
         : `Submission: ${status}\nPassed: ${passCount ?? 0}/${totalCount ?? 0}\n`;
       results.forEach((result, index) => {
         formattedOutput += `\nTest ${index + 1}: ${result.status || (result.passed ? 'PASSED' : 'FAILED')}\n`;
-        if (isRunAction && result.actualOutput != null) formattedOutput += `Output: ${result.actualOutput}\n`;
+        if (isRunAction && result.actualOutput != null)
+          formattedOutput += `Output: ${result.actualOutput}\n`;
         if (isRunAction && result.errorOutput) formattedOutput += `Error: ${result.errorOutput}\n`;
       });
       setOutput(formattedOutput);
       if (!isRunAction) await fetchSubmissions();
     } catch (error) {
-      setOutput(`Execution Error: ${error.response?.data?.error?.code || error.response?.data?.message || error.message}`);
+      setOutput(
+        `Execution Error: ${error.response?.data?.error?.code || error.response?.data?.message || error.message}`,
+      );
     }
     setIsSubmitting(false);
   };
@@ -576,11 +732,21 @@ const ChallengeSolver = () => {
     <div className="solver-page-container">
       <div className="solver-container">
         {selectedSubmission && (
-          <AccessibleDialog label="Submission details" onClose={() => setSelectedSubmission(null)} overlayClassName="modal-overlay" surfaceClassName="modal-content">
+          <AccessibleDialog
+            label="Submission details"
+            onClose={() => setSelectedSubmission(null)}
+            overlayClassName="modal-overlay"
+            surfaceClassName="modal-content"
+          >
             <h2>Submission details</h2>
-            <p>{selectedSubmission.status} · {selectedSubmission.passCount}/{selectedSubmission.totalCount} tests</p>
+            <p>
+              {selectedSubmission.status} · {selectedSubmission.passCount}/
+              {selectedSubmission.totalCount} tests
+            </p>
             <pre className="terminal-content">{selectedSubmission.code}</pre>
-            <button onClick={() => setSelectedSubmission(null)} type="button">Close</button>
+            <button onClick={() => setSelectedSubmission(null)} type="button">
+              Close
+            </button>
           </AccessibleDialog>
         )}
         <div className="problem-pane">
@@ -601,13 +767,12 @@ const ChallengeSolver = () => {
 
           <h3>Examples</h3>
           <div className="test-cases">
-            {(challenge.testCases || [])
-              .map((tc, i) => (
-                <div key={i} className="test-case">
-                  <strong>Input:</strong> <pre>{tc.input}</pre>
-                  <strong>Output:</strong> <pre>{tc.expectedOutput ?? tc.output}</pre>
-                </div>
-              ))}
+            {(challenge.testCases || []).map((tc, i) => (
+              <div key={i} className="test-case">
+                <strong>Input:</strong> <pre>{tc.input}</pre>
+                <strong>Output:</strong> <pre>{tc.expectedOutput ?? tc.output}</pre>
+              </div>
+            ))}
           </div>
 
           <div className="vote-group-pill">
@@ -712,8 +877,12 @@ const ChallengeSolver = () => {
                             </button>
                           </td>
                           <td className="lang-tag">{submission.language}</td>
-                          <td className="pass-tag">{submission.passCount}/{submission.totalCount}</td>
-                          <td className="time-tag">{new Date(submission.createdAt).toLocaleString()}</td>
+                          <td className="pass-tag">
+                            {submission.passCount}/{submission.totalCount}
+                          </td>
+                          <td className="time-tag">
+                            {new Date(submission.createdAt).toLocaleString()}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

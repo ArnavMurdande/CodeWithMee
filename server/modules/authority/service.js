@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { PLATFORM_ROLE, USER_STATUS } = require('../identity/contracts');
 const { evaluatePermission } = require('../policies/authorize');
 const { PERMISSION } = require('../policies/permissions');
-const { AUTHORITY_ACTION, AUTHORITY_SOURCE } = require('./contracts');
+const { AUTHORITY_ACTION, AUTHORITY_SOURCE, SUSPENSION_DURATIONS } = require('./contracts');
 const { AuthorityError } = require('./errors');
 
 function normalizeText(value) {
@@ -58,6 +58,9 @@ const AUDIT_STATE_KEYS = Object.freeze([
   'platformRole',
   'revision',
   'status',
+  'suspendedAt',
+  'suspendedByUserId',
+  'suspensionExpiresAt',
 ]);
 
 function auditStateDto(state) {
@@ -98,6 +101,11 @@ function authorityUserDto(user) {
     id: user.id,
     platformRole: user.platformRole,
     status: user.status,
+    suspendedAt: user.suspendedAt ? new Date(user.suspendedAt).toISOString() : null,
+    suspensionExpiresAt: user.suspensionExpiresAt
+      ? new Date(user.suspensionExpiresAt).toISOString()
+      : null,
+    suspendedByUserId: user.suspendedByUserId || null,
     username: user.username || null,
   });
 }
@@ -230,13 +238,24 @@ function createAuthorityService({
 
     async changeAccountStatus(authentication, targetUserId, rawInput = {}, metadata = {}) {
       requirePermission(PERMISSION.PLATFORM_ACCOUNT_STATUS_MANAGE, authentication);
-      assertExactKeys(rawInput, ['reason', 'revision', 'status']);
+      assertExactKeys(rawInput, ['durationDays', 'reason', 'revision', 'status']);
       if (!Object.values(USER_STATUS).includes(rawInput.status)) {
         throw new AuthorityError('invalid_user_status');
       }
+      let durationDays = null;
+      if (rawInput.status === USER_STATUS.SUSPENDED) {
+        durationDays = Number(rawInput.durationDays);
+        if (!SUSPENSION_DURATIONS.includes(durationDays)) {
+          throw new AuthorityError('invalid_suspension_duration');
+        }
+      } else if (rawInput.durationDays !== undefined && rawInput.durationDays !== null) {
+        throw new AuthorityError('unexpected_suspension_duration');
+      }
       const result = await runRepository(() =>
         repository.changeAccountStatus({
+          actorRole: authentication.principal.platformRole,
           actorUserId: authentication.principal.userId,
+          durationDays,
           event: apiEvent(
             authentication,
             AUTHORITY_ACTION.ACCOUNT_STATUS_CHANGE,
@@ -260,6 +279,7 @@ function createAuthorityService({
       assertExactKeys(rawInput, ['reason', 'revision']);
       const result = await runRepository(() =>
         repository.deleteUser({
+          actorRole: authentication.principal.platformRole,
           actorUserId: authentication.principal.userId,
           event: apiEvent(
             authentication,
@@ -286,6 +306,7 @@ function createAuthorityService({
       }
       const result = await runRepository(() =>
         repository.changePlatformRole({
+          actorRole: authentication.principal.platformRole,
           actorUserId: authentication.principal.userId,
           event: apiEvent(
             authentication,
@@ -306,7 +327,12 @@ function createAuthorityService({
     },
 
     async listAuditEvents(authentication, rawQuery = {}) {
-      requirePermission(PERMISSION.PLATFORM_AUDIT_READ, authentication);
+      const isSuperadmin = authentication?.principal?.platformRole === PLATFORM_ROLE.SUPERADMIN;
+      if (!isSuperadmin) {
+        requirePermission(PERMISSION.MODERATION_AUDIT_READ, authentication);
+      } else {
+        requirePermission(PERMISSION.PLATFORM_AUDIT_READ, authentication);
+      }
       assertExactKeys(rawQuery, ['before', 'limit']);
       const limit = rawQuery.limit == null ? 50 : Number(rawQuery.limit);
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
@@ -317,7 +343,7 @@ function createAuthorityService({
         before = new Date(rawQuery.before);
         if (Number.isNaN(before.getTime())) throw new AuthorityError('invalid_audit_cursor');
       }
-      return (await repository.listAuditEvents({ before, limit })).map(auditEventDto);
+      return (await repository.listAuditEvents({ before, isSuperadmin, limit })).map(auditEventDto);
     },
 
     async listUsers(authentication, rawQuery = {}) {

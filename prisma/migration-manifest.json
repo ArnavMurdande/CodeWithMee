@@ -126,13 +126,19 @@
       "name": "20260810001500_version_course_publication",
       "path": "prisma/migrations/20260810001500_version_course_publication/migration.sql",
       "sha256": "66ba9cd55b41679c2b9d908ba9f5018d91600767ddd4cb178d8f30d9c035b235"
+    },
+    {
+      "bytes": 1164,
+      "name": "20260816000100_temporary_suspension_and_moderation",
+      "path": "prisma/migrations/20260816000100_temporary_suspension_and_moderation/migration.sql",
+      "sha256": "08c6101f2b4cd55cb47030ead9a8940a73e7909130324020ee6013bdd3af4a49"
     }
   ],
   "prisma": "7.9.1",
   "schema": {
-    "bytes": 79879,
+    "bytes": 81231,
     "path": "prisma/schema.prisma",
-    "sha256": "9103760028a612164202c209831ddba58483a8bddf654a48afe4539da47c8047"
+    "sha256": "37cec3e49873b25df7bd0b995dcad00f2fcd367c3f8ae91352ce05bb8fa15bd0"
   },
   "verification": "All checksum-pinned migrations are required in order; fresh PostgreSQL apply, seed, runtime adapter, parity, activation, rollback and drift evidence is recorded in docs/TEST_RESULTS.md."
 }

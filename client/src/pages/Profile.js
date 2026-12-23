@@ -152,6 +152,17 @@ const Profile = () => {
           </button>
         </form>
 
+        <section className="provider-application-card">
+          <h3>Teach with CodeWithMee</h3>
+          <p>
+            Create or join a verified organization to publish courses, invite staff and support
+            learners.
+          </p>
+          <a className="change-password-button" href="/provider">
+            Apply to become a provider
+          </a>
+        </section>
+
         {statusMessage && (
           <p className="status-message" role="status">
             {statusMessage}

@@ -35,4 +35,6 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-
+/uploads/
+/server/data/file-storage/
+/server/data/roadmaps_store.json

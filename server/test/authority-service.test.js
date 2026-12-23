@@ -223,6 +223,7 @@ test('status changes revoke target sessions and cannot target the acting superad
     authentication('admin', 'superadmin'),
     'target',
     {
+      durationDays: 3,
       reason: 'Account suspended while a security report is investigated',
       revision: 1,
       status: 'suspended',
@@ -239,7 +240,8 @@ test('status changes revoke target sessions and cannot target the acting superad
 
   await assert.rejects(
     context.service.changeAccountStatus(authentication('admin', 'superadmin'), 'admin', {
-      reason: 'The active operator cannot suspend their own authority session',
+      durationDays: 3,
+      reason: 'Superadmin accounts cannot self-suspend or self-ban',
       revision: 1,
       status: 'suspended',
     }),
@@ -247,23 +249,28 @@ test('status changes revoke target sessions and cannot target the acting superad
   );
 });
 
-test('permanent user deletion removes the account and sessions while retaining an audit event', async () => {
+test('account erasure anonymizes identity, removes sessions, and retains an audit event', async () => {
   const context = harness({
     sessions: [{ id: 'target-session', revokedAt: null, userId: 'target' }],
     users: [user('admin', { platformRole: 'superadmin' }), user('target')],
   });
 
-  const result = await context.service.deleteUser(
-    authentication('admin', 'superadmin'),
-    'target',
-    { reason: 'Approved permanent account erasure request', revision: 1 },
-  );
+  const result = await context.service.deleteUser(authentication('admin', 'superadmin'), 'target', {
+    reason: 'Approved permanent account erasure request',
+    revision: 1,
+  });
   const snapshot = context.repository.snapshot();
 
   assert.equal(result.deletedUserId, 'target');
   assert.equal(result.revokedSessionCount, 1);
-  assert.equal(snapshot.users.some((entry) => entry.id === 'target'), false);
-  assert.equal(snapshot.sessions.some((entry) => entry.userId === 'target'), false);
+  const erased = snapshot.users.find((entry) => entry.id === 'target');
+  assert.equal(erased.displayName, 'Deleted User');
+  assert.equal(erased.status, 'deletion_pending');
+  assert.equal(erased.emailVerifiedAt, null);
+  assert.equal(
+    snapshot.sessions.some((entry) => entry.userId === 'target'),
+    false,
+  );
   assert.equal(result.auditEvent.action, 'account_delete');
 });
 
@@ -327,9 +334,13 @@ test('ownership transfer atomically changes owner, roles, revision, and audit st
   );
 });
 
-test('audit listing is superadmin-only, bounded, ordered, and excludes credentials', async () => {
+test('audit listing enforces permissions, bounding, ordering, and credential exclusion', async () => {
   const context = harness({
-    users: [user('admin', { platformRole: 'superadmin' }), user('target')],
+    users: [
+      user('admin', { platformRole: 'superadmin' }),
+      user('target'),
+      user('support-user', { platformRole: 'support' }),
+    ],
   });
   await context.service.changePlatformRole(authentication('admin', 'superadmin'), 'target', {
     platformRole: 'moderator',
@@ -338,7 +349,11 @@ test('audit listing is superadmin-only, bounded, ordered, and excludes credentia
   });
 
   await assert.rejects(
-    context.service.listAuditEvents(authentication('target', 'moderator')),
+    context.service.listAuditEvents(authentication('support-user', 'support')),
+    expectCode('deny_by_default'),
+  );
+  await assert.rejects(
+    context.service.listAuditEvents(authentication('target', 'learner')),
     expectCode('deny_by_default'),
   );
   const events = await context.service.listAuditEvents(authentication('admin', 'superadmin'), {

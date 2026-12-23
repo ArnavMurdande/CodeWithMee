@@ -2,7 +2,7 @@
 
 const crypto = require('node:crypto');
 
-const DEFAULT_HMAC_SECRET = 'dev_runner_hmac_secret_key_32_bytes_min';
+const DEFAULT_HMAC_SECRET = 'development_runner_hmac_secret_key_32_bytes_min';
 const PISTON_LANGUAGE_MAP = Object.freeze({ cpp: 'c++', r: 'rscript', sqlite: 'sqlite3' });
 
 /**

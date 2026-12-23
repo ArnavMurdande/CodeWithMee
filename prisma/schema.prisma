@@ -280,9 +280,14 @@ model User {
   avatarUrl                       String?                      @map("avatar_url") @db.VarChar(2048)
   deletionRequestedAt             DateTime?                    @map("deletion_requested_at") @db.Timestamptz(6)
   deletedAt                       DateTime?                    @map("deleted_at") @db.Timestamptz(6)
+  suspendedAt                     DateTime?                    @map("suspended_at") @db.Timestamptz(6)
+  suspensionExpiresAt             DateTime?                    @map("suspension_expires_at") @db.Timestamptz(6)
+  suspendedByUserId               String?                      @map("suspended_by_user_id") @db.Uuid
   createdAt                       DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                       DateTime                     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   avatarFile                      FileObject?                  @relation("UserAvatar", fields: [avatarFileId], references: [id], onDelete: Restrict)
+  suspendedBy                     User?                        @relation("UserSuspendedBy", fields: [suspendedByUserId], references: [id], onDelete: SetNull)
+  usersSuspended                  User[]                       @relation("UserSuspendedBy")
   authIdentities                  AuthIdentity[]
   sessions                        Session[]
   oneTimeTokens                   IdentityOneTimeToken[]
@@ -312,6 +317,7 @@ model User {
   blocksReceived                  UserBlock[]                  @relation("UserBlockTarget")
   createdChallenges               Challenge[]                  @relation("ChallengeCreator")
   challengeComments               ChallengeComment[]
+  deletedChallengeComments        ChallengeComment[]           @relation("ChallengeCommentDeletedBy")
   challengeReactions              ChallengeReaction[]
   challengeCommentReactions       ChallengeCommentReaction[]
   challengeBookmarks              ChallengeBookmark[]
@@ -330,6 +336,7 @@ model User {
   executionJobs                   ExecutionJob[]
 
   @@index([status, platformRole], map: "users_status_platform_role_idx")
+  @@index([status, suspensionExpiresAt], map: "users_status_suspension_expires_idx")
   @@index([createdAt], map: "users_created_at_idx")
   @@map("users")
 }
@@ -987,19 +994,25 @@ model ChallengeTestCase {
 }
 
 model ChallengeComment {
-  id           String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  challengeId  String                     @map("challenge_id") @db.Uuid
-  parentId     String?                    @map("parent_id") @db.Uuid
-  authorUserId String                     @map("author_user_id") @db.Uuid
-  text         String                     @db.Text
-  createdAt    DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
-  challenge    Challenge                  @relation(fields: [challengeId], references: [id], onDelete: Cascade)
-  parent       ChallengeComment?          @relation("ChallengeCommentTree", fields: [parentId], references: [id], onDelete: Cascade)
-  replies      ChallengeComment[]         @relation("ChallengeCommentTree")
-  author       User                       @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
-  reactions    ChallengeCommentReaction[]
+  id              String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  challengeId     String                     @map("challenge_id") @db.Uuid
+  parentId        String?                    @map("parent_id") @db.Uuid
+  authorUserId    String                     @map("author_user_id") @db.Uuid
+  text            String                     @db.Text
+  deletedAt       DateTime?                  @map("deleted_at") @db.Timestamptz(6)
+  deletedByUserId String?                    @map("deleted_by_user_id") @db.Uuid
+  deletionReason  String?                    @map("deletion_reason") @db.VarChar(500)
+  deletionKind    String?                    @map("deletion_kind") @db.VarChar(32)
+  createdAt       DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  challenge       Challenge                  @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  parent          ChallengeComment?          @relation("ChallengeCommentTree", fields: [parentId], references: [id], onDelete: Cascade)
+  replies         ChallengeComment[]         @relation("ChallengeCommentTree")
+  author          User                       @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
+  deletedBy       User?                      @relation("ChallengeCommentDeletedBy", fields: [deletedByUserId], references: [id], onDelete: SetNull)
+  reactions       ChallengeCommentReaction[]
 
   @@index([challengeId, createdAt], map: "challenge_comments_challenge_created_idx")
+  @@index([challengeId, deletedAt], map: "challenge_comments_challenge_deleted_idx")
   @@index([parentId], map: "challenge_comments_parent_idx")
   @@map("challenge_comments")
 }

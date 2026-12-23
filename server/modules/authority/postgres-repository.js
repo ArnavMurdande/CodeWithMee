@@ -31,7 +31,21 @@ function authorityState(row) {
     authorityRevision: row.authority_revision,
     platformRole: row.platform_role,
     status: row.status,
+    suspendedAt: row.suspended_at ? new Date(row.suspended_at).toISOString() : null,
+    suspendedByUserId: row.suspended_by_user_id || null,
+    suspensionExpiresAt: row.suspension_expires_at
+      ? new Date(row.suspension_expires_at).toISOString()
+      : null,
   };
+}
+
+async function activePrivilegedUser(client, userId) {
+  const result = await client.query(
+    `SELECT * FROM users
+      WHERE id = $1 AND platform_role IN ('superadmin', 'moderator') AND status = 'active'`,
+    [userId],
+  );
+  return result.rows[0] || null;
 }
 
 async function appendAuditEvent(client, event, details, operationKey = null) {
@@ -177,20 +191,35 @@ function createPostgresAuthorityRepository(pool) {
       });
     },
 
-    async changeAccountStatus({ actorUserId, event, expectedRevision, status, targetUserId }) {
+    async changeAccountStatus({
+      actorRole,
+      actorUserId,
+      durationDays,
+      event,
+      expectedRevision,
+      status,
+      targetUserId,
+    }) {
       return withAuthorityTransaction(pool, async (client) => {
         await lockPlatformAuthority(client);
-        if (!(await activeSuperadmin(client, actorUserId))) {
-          return { outcome: 'actor_not_authorized' };
-        }
+        const actor = await activePrivilegedUser(client, actorUserId);
+        if (!actor) return { outcome: 'actor_not_authorized' };
+        const isModerator = actor.platform_role === 'moderator';
+
         const targetResult = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [
           targetUserId,
         ]);
         const target = targetResult.rows[0];
         if (!target) return { outcome: 'user_not_found' };
         if (actorUserId === targetUserId) return { outcome: 'self_change_denied' };
+
+        if (isModerator && target.platform_role === 'superadmin') {
+          return { outcome: 'actor_not_authorized' };
+        }
+
         if (target.authority_revision !== expectedRevision) return { outcome: 'revision_conflict' };
-        if (target.status === status) return { outcome: 'no_change' };
+        if (target.status === status && status !== 'suspended') return { outcome: 'no_change' };
+
         if (
           target.platform_role === 'superadmin' &&
           target.status === 'active' &&
@@ -199,15 +228,43 @@ function createPostgresAuthorityRepository(pool) {
         ) {
           return { outcome: 'last_superadmin' };
         }
+
         const beforeState = authorityState(target);
+
+        let suspendedAt = null;
+        let suspensionExpiresAt = null;
+        let suspendedByUserId = null;
+
+        if (status === 'suspended') {
+          suspendedAt = event.occurredAt;
+          suspensionExpiresAt = new Date(
+            new Date(event.occurredAt).getTime() + durationDays * 86400000,
+          );
+          suspendedByUserId = actorUserId;
+        }
+
         const updated = await client.query(
           `UPDATE users
-              SET status = $2, authority_revision = authority_revision + 1, updated_at = $3
-            WHERE id = $1 AND authority_revision = $4
+              SET status = $2,
+                  suspended_at = $3,
+                  suspension_expires_at = $4,
+                  suspended_by_user_id = $5,
+                  authority_revision = authority_revision + 1,
+                  updated_at = $6
+            WHERE id = $1 AND authority_revision = $7
             RETURNING *`,
-          [targetUserId, status, event.occurredAt, expectedRevision],
+          [
+            targetUserId,
+            status,
+            suspendedAt,
+            suspensionExpiresAt,
+            suspendedByUserId,
+            event.occurredAt,
+            expectedRevision,
+          ],
         );
         if (!updated.rows[0]) return { outcome: 'revision_conflict' };
+
         const revoked =
           status === 'active'
             ? { rowCount: 0 }
@@ -217,12 +274,14 @@ function createPostgresAuthorityRepository(pool) {
                   WHERE user_id = $1 AND revoked_at IS NULL`,
                 [targetUserId, event.occurredAt],
               );
+
         const auditEvent = await appendAuditEvent(client, event, {
           afterState: authorityState(updated.rows[0]),
           beforeState,
           organizationId: null,
           targetUserId,
         });
+
         return {
           auditEvent,
           outcome: 'updated',
@@ -232,18 +291,27 @@ function createPostgresAuthorityRepository(pool) {
       });
     },
 
-    async deleteUser({ actorUserId, event, expectedRevision, targetUserId }) {
+    async deleteUser({ actorRole, actorUserId, event, expectedRevision, targetUserId }) {
       return withAuthorityTransaction(pool, async (client) => {
         await lockPlatformAuthority(client);
-        if (!(await activeSuperadmin(client, actorUserId))) {
-          return { outcome: 'actor_not_authorized' };
-        }
+        const actor = await activePrivilegedUser(client, actorUserId);
+        if (!actor) return { outcome: 'actor_not_authorized' };
+        const isModerator = actor.platform_role === 'moderator';
+
         const targetResult = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [
           targetUserId,
         ]);
         const target = targetResult.rows[0];
         if (!target) return { outcome: 'user_not_found' };
         if (actorUserId === targetUserId) return { outcome: 'self_change_denied' };
+
+        if (
+          isModerator &&
+          (target.platform_role === 'superadmin' || target.platform_role === 'moderator')
+        ) {
+          return { outcome: 'actor_not_authorized' };
+        }
+
         if (target.authority_revision !== expectedRevision) return { outcome: 'revision_conflict' };
         if (
           target.platform_role === 'superadmin' &&
@@ -252,30 +320,50 @@ function createPostgresAuthorityRepository(pool) {
         ) {
           return { outcome: 'last_superadmin' };
         }
+
+        const ownedOrganizations = await client.query(
+          'SELECT 1 FROM organizations WHERE owner_user_id = $1 AND deleted_at IS NULL LIMIT 1',
+          [targetUserId],
+        );
+        if (ownedOrganizations.rows[0]) return { outcome: 'user_has_dependent_records' };
+
         const sessionCount = await client.query(
           'SELECT COUNT(*)::integer AS count FROM sessions WHERE user_id = $1 AND revoked_at IS NULL',
           [targetUserId],
         );
-        await client.query('SAVEPOINT delete_platform_user');
-        try {
-          await client.query('DELETE FROM users WHERE id = $1 AND authority_revision = $2', [
-            targetUserId,
-            expectedRevision,
-          ]);
-          await client.query('RELEASE SAVEPOINT delete_platform_user');
-        } catch (error) {
-          if (error?.code === '23503') {
-            await client.query('ROLLBACK TO SAVEPOINT delete_platform_user');
-            return { outcome: 'user_has_dependent_records' };
-          }
-          throw error;
-        }
+
         const auditEvent = await appendAuditEvent(client, event, {
           afterState: {},
           beforeState: authorityState(target),
           organizationId: null,
           targetUserId,
         });
+
+        await client.query('DELETE FROM auth_identities WHERE user_id = $1', [targetUserId]);
+        await client.query('DELETE FROM identity_one_time_tokens WHERE user_id = $1', [
+          targetUserId,
+        ]);
+        await client.query('DELETE FROM oauth_authorization_codes WHERE user_id = $1', [
+          targetUserId,
+        ]);
+        await client.query('DELETE FROM sessions WHERE user_id = $1', [targetUserId]);
+
+        const erased = await client.query(
+          `UPDATE users
+              SET email_normalized = 'deleted-' || REPLACE(id::text, '-', '') || '@invalid.codewithmee',
+                  email_display = 'deleted-' || REPLACE(id::text, '-', '') || '@invalid.codewithmee',
+                  display_name = 'Deleted User', username = NULL,
+                  status = 'deletion_pending', platform_role = 'learner',
+                  suspended_at = NULL, suspension_expires_at = NULL, suspended_by_user_id = NULL,
+                  email_verified_at = NULL, avatar_file_id = NULL, avatar_url = NULL,
+                  deletion_requested_at = $3, deleted_at = $3,
+                  authority_revision = authority_revision + 1, updated_at = $3
+            WHERE id = $1 AND authority_revision = $2
+            RETURNING id`,
+          [targetUserId, expectedRevision, event.occurredAt],
+        );
+        if (!erased.rows[0]) return { outcome: 'revision_conflict' };
+
         return {
           auditEvent,
           deletedUserId: targetUserId,
@@ -285,20 +373,36 @@ function createPostgresAuthorityRepository(pool) {
       });
     },
 
-    async changePlatformRole({ actorUserId, event, expectedRevision, platformRole, targetUserId }) {
+    async changePlatformRole({
+      actorRole,
+      actorUserId,
+      event,
+      expectedRevision,
+      platformRole,
+      targetUserId,
+    }) {
       return withAuthorityTransaction(pool, async (client) => {
         await lockPlatformAuthority(client);
-        if (!(await activeSuperadmin(client, actorUserId))) {
-          return { outcome: 'actor_not_authorized' };
-        }
+        const actor = await activePrivilegedUser(client, actorUserId);
+        if (!actor) return { outcome: 'actor_not_authorized' };
+        const isModerator = actor.platform_role === 'moderator';
+
         const targetResult = await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [
           targetUserId,
         ]);
         const target = targetResult.rows[0];
         if (!target) return { outcome: 'user_not_found' };
         if (actorUserId === targetUserId) return { outcome: 'self_change_denied' };
+
+        if (isModerator) {
+          if (target.platform_role === 'superadmin' || platformRole === 'superadmin') {
+            return { outcome: 'actor_not_authorized' };
+          }
+        }
+
         if (target.authority_revision !== expectedRevision) return { outcome: 'revision_conflict' };
         if (target.platform_role === platformRole) return { outcome: 'no_change' };
+
         if (
           target.platform_role === 'superadmin' &&
           platformRole !== 'superadmin' &&
@@ -307,12 +411,14 @@ function createPostgresAuthorityRepository(pool) {
         ) {
           return { outcome: 'last_superadmin' };
         }
+
         if (
           platformRole === 'superadmin' &&
           (target.status !== 'active' || !target.email_verified_at)
         ) {
           return { outcome: 'target_ineligible' };
         }
+
         const beforeState = authorityState(target);
         const updated = await client.query(
           `UPDATE users
@@ -323,18 +429,21 @@ function createPostgresAuthorityRepository(pool) {
           [targetUserId, platformRole, event.occurredAt, expectedRevision],
         );
         if (!updated.rows[0]) return { outcome: 'revision_conflict' };
+
         const revoked = await client.query(
           `UPDATE sessions
               SET revoked_at = $2, updated_at = $2
             WHERE user_id = $1 AND revoked_at IS NULL`,
           [targetUserId, event.occurredAt],
         );
+
         const auditEvent = await appendAuditEvent(client, event, {
           afterState: authorityState(updated.rows[0]),
           beforeState,
           organizationId: null,
           targetUserId,
         });
+
         return {
           auditEvent,
           outcome: 'updated',
@@ -361,20 +470,24 @@ function createPostgresAuthorityRepository(pool) {
       };
     },
 
-    async listAuditEvents({ before = null, limit = 50 } = {}) {
-      const result = await pool.query(
-        `SELECT * FROM audit_events
-          WHERE ($1::timestamptz IS NULL OR occurred_at < $1)
-          ORDER BY occurred_at DESC, id DESC
-          LIMIT $2`,
-        [before, limit],
-      );
+    async listAuditEvents({ before = null, isSuperadmin = true, limit = 50 } = {}) {
+      const query = isSuperadmin
+        ? `SELECT * FROM audit_events
+            WHERE ($1::timestamptz IS NULL OR occurred_at < $1)
+            ORDER BY occurred_at DESC, id DESC
+            LIMIT $2`
+        : `SELECT * FROM audit_events
+            WHERE ($1::timestamptz IS NULL OR occurred_at < $1)
+              AND action IN ('account_status_change', 'platform_role_change', 'account_delete', 'account_suspension_expired', 'challenge_comment_moderated', 'content_comment_deleted', 'content_post_deleted')
+            ORDER BY occurred_at DESC, id DESC
+            LIMIT $2`;
+      const result = await pool.query(query, [before, limit]);
       return result.rows.map(auditEventRecord);
     },
 
     async listUsers({ limit = 50 } = {}) {
       const result = await pool.query(
-        'SELECT * FROM users ORDER BY created_at DESC, id DESC LIMIT $1',
+        'SELECT * FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1',
         [limit],
       );
       return result.rows.map(userRecord);

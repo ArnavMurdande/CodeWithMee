@@ -8,18 +8,39 @@ import { AuthContext } from '../../context/AuthContext';
 import axios, { apiProblemCode } from '../../lib/api';
 import './AdminDashboard.css';
 
-const roleOptions = [
+const SUPERADMIN_ROLE_OPTIONS = [
   { label: 'Learner', value: 'learner' },
   { label: 'Moderator', value: 'moderator' },
   { label: 'Support', value: 'support' },
   { label: 'Superadmin', value: 'superadmin' },
 ];
 
+const MODERATOR_ROLE_OPTIONS = [
+  { label: 'Learner', value: 'learner' },
+  { label: 'Moderator', value: 'moderator' },
+  { label: 'Support', value: 'support' },
+];
+
+const SUSPENSION_DURATIONS = [
+  { label: '1 day', value: '1' },
+  { label: '3 days', value: '3' },
+  { label: '5 days', value: '5' },
+  { label: '7 days', value: '7' },
+  { label: '14 days', value: '14' },
+  { label: '30 days', value: '30' },
+];
+
 function authorityError(error) {
   const code = apiProblemCode(error);
   const messages = {
+    actor_not_authorized: 'You do not have sufficient authority for this operation.',
+    authority_denied: 'You do not have sufficient authority for this operation.',
+    authority_reason_required:
+      'Enter at least 12 characters explaining why this action is required.',
     authority_revision_conflict: 'This record changed. Refresh before trying again.',
     authority_target_ineligible: 'The target must be active and verified for that authority.',
+    invalid_suspension_duration:
+      'Please select a valid suspension duration (1, 3, 5, 7, 14, or 30 days).',
     last_active_superadmin_required: 'At least one active superadmin must remain.',
     recent_authentication_required: 'Sign in again before changing authority.',
     self_authority_change_denied: 'You cannot change your own platform authority here.',
@@ -38,10 +59,23 @@ function getInitials(name, email) {
   return str.slice(0, 2).toUpperCase();
 }
 
+function formatExpiration(isoString) {
+  if (!isoString) return null;
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
 const AdminDashboard = () => {
   const { user } = useContext(AuthContext);
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('providers');
+  const isSuperadmin = user?.platformRole === 'superadmin';
+  const isModerator = user?.platformRole === 'moderator';
+
+  const [activeTab, setActiveTab] = useState(isSuperadmin ? 'providers' : 'users');
   const [pendingReviews, setPendingReviews] = useState([]);
   const [approvedReviews, setApprovedReviews] = useState([]);
   const [platformUsers, setPlatformUsers] = useState([]);
@@ -49,10 +83,19 @@ const AdminDashboard = () => {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
+
+  // General Audit Action Modal
   const [auditAction, setAuditAction] = useState(null);
   const [auditReason, setAuditReason] = useState('');
   const [auditReasonError, setAuditReasonError] = useState('');
   const [auditSubmitting, setAuditSubmitting] = useState(false);
+
+  // Temporary Suspension Modal
+  const [suspendTarget, setSuspendTarget] = useState(null);
+  const [suspendDuration, setSuspendDuration] = useState('1');
+  const [suspendReason, setSuspendReason] = useState('');
+  const [suspendReasonError, setSuspendReasonError] = useState('');
+  const [suspendSubmitting, setSuspendSubmitting] = useState(false);
 
   const requestAuditAction = (action) => {
     setAuditReason('');
@@ -84,34 +127,95 @@ const AdminDashboard = () => {
     }
   };
 
+  const openSuspendDialog = (target) => {
+    setSuspendTarget(target);
+    setSuspendDuration('1');
+    setSuspendReason('');
+    setSuspendReasonError('');
+  };
+
+  const closeSuspendDialog = () => {
+    if (suspendSubmitting) return;
+    setSuspendTarget(null);
+    setSuspendReason('');
+    setSuspendReasonError('');
+  };
+
+  const computedSuspensionExpiry = useMemo(() => {
+    const days = parseInt(suspendDuration, 10) || 1;
+    const targetDate = new Date(Date.now() + days * 86400000);
+    return targetDate.toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+  }, [suspendDuration]);
+
+  const submitSuspension = async (event) => {
+    event.preventDefault();
+    const reason = suspendReason.trim();
+    if (reason.length < 12) {
+      setSuspendReasonError('Enter at least 12 characters explaining why suspension is required.');
+      return;
+    }
+    setSuspendSubmitting(true);
+    try {
+      const response = await axios.patch(`/api/v1/admin/users/${suspendTarget.id}/status`, {
+        durationDays: parseInt(suspendDuration, 10),
+        reason,
+        revision: suspendTarget.authorityRevision,
+        status: 'suspended',
+      });
+      setPlatformUsers((current) =>
+        current.map((entry) => (entry.id === suspendTarget.id ? response.data.user : entry)),
+      );
+      setAuditEvents((current) => [response.data.auditEvent, ...current].slice(0, 50));
+      setMessage(`User suspended for ${suspendDuration} day(s); active sessions were revoked.`);
+      setSuspendTarget(null);
+      setSuspendReason('');
+    } catch (error) {
+      setMessage(authorityError(error));
+    } finally {
+      setSuspendSubmitting(false);
+    }
+  };
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [pending, approved, users, audits] = await Promise.all([
-        axios.get('/api/v1/admin/provider-verifications?status=pending_review'),
-        axios.get('/api/v1/admin/provider-verifications?status=approved'),
-        axios.get('/api/v1/admin/users?limit=100'),
-        axios.get('/api/v1/admin/audit-events?limit=50'),
-      ]);
-      setPendingReviews(pending.data.reviews || []);
-      setApprovedReviews(approved.data.reviews || []);
-      setPlatformUsers(users.data.users || []);
-      setAuditEvents(audits.data.events || []);
+      if (isSuperadmin) {
+        const [pending, approved, users, audits] = await Promise.all([
+          axios.get('/api/v1/admin/provider-verifications?status=pending_review'),
+          axios.get('/api/v1/admin/provider-verifications?status=approved'),
+          axios.get('/api/v1/admin/users?limit=100'),
+          axios.get('/api/v1/admin/audit-events?limit=50'),
+        ]);
+        setPendingReviews(pending.data.reviews || []);
+        setApprovedReviews(approved.data.reviews || []);
+        setPlatformUsers(users.data.users || []);
+        setAuditEvents(audits.data.events || []);
+      } else {
+        const [users, audits] = await Promise.all([
+          axios.get('/api/v1/admin/users?limit=100'),
+          axios.get('/api/v1/admin/audit-events?limit=50').catch(() => ({ data: { events: [] } })),
+        ]);
+        setPlatformUsers(users.data.users || []);
+        setAuditEvents(audits.data.events || []);
+      }
       setMessage('');
     } catch (error) {
       setMessage(authorityError(error));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isSuperadmin]);
 
   useEffect(() => {
-    if (!user || user.platformRole !== 'superadmin') {
+    if (!user || (!isSuperadmin && !isModerator)) {
       navigate('/dashboard', { replace: true });
       return;
     }
     loadData();
-  }, [loadData, navigate, user]);
+  }, [isModerator, isSuperadmin, loadData, navigate, user]);
 
   const decideProvider = async (review, status) => {
     const providerName = review.organization?.name || 'provider';
@@ -127,6 +231,32 @@ const AdminDashboard = () => {
             status,
           });
           setMessage(`Provider ${status}.`);
+          await loadData();
+        } catch (error) {
+          setMessage(authorityError(error));
+        }
+      },
+    });
+  };
+
+  const updateProviderStatus = (review, status) => {
+    const providerName = review.organization?.name || 'provider';
+    requestAuditAction({
+      confirmLabel: status === 'suspended' ? 'Suspend provider' : 'Reinstate provider',
+      description: `${status === 'suspended' ? 'Suspend' : 'Reinstate'} ${providerName}. Learner records will be preserved.`,
+      destructive: status === 'suspended',
+      title: status === 'suspended' ? 'Suspend provider access' : 'Reinstate provider access',
+      run: async (reason) => {
+        try {
+          await axios.patch(`/api/v1/admin/providers/${review.organization.id}/status`, {
+            reason,
+            status,
+          });
+          setMessage(
+            status === 'suspended'
+              ? 'Provider suspended and the action was audited.'
+              : 'Provider reinstated and the action was audited.',
+          );
           await loadData();
         } catch (error) {
           setMessage(authorityError(error));
@@ -162,11 +292,18 @@ const AdminDashboard = () => {
 
   const updateStatus = async (target, status) => {
     if (status === target.status) return;
+    if (status === 'suspended') {
+      openSuspendDialog(target);
+      return;
+    }
+    const isReactivate = status === 'active';
     requestAuditAction({
-      confirmLabel: 'Update account',
-      description: `Change ${target.displayName || target.email} from ${target.status} to ${status}?`,
+      confirmLabel: isReactivate ? 'Reactivate account' : 'Ban account',
+      description: isReactivate
+        ? `Reactivate ${target.displayName || target.email}? The user will be able to sign in immediately.`
+        : `Permanently ban ${target.displayName || target.email} from accessing the platform?`,
       destructive: status === 'banned',
-      title: 'Change account status',
+      title: isReactivate ? 'Reactivate account' : 'Ban platform account',
       run: async (reason) => {
         try {
           const response = await axios.patch(`/api/v1/admin/users/${target.id}/status`, {
@@ -178,7 +315,11 @@ const AdminDashboard = () => {
             current.map((entry) => (entry.id === target.id ? response.data.user : entry)),
           );
           setAuditEvents((current) => [response.data.auditEvent, ...current].slice(0, 50));
-          setMessage('Account status updated; active target sessions were revoked when required.');
+          setMessage(
+            isReactivate
+              ? 'Account reactivated successfully.'
+              : 'Account status updated; active target sessions were revoked.',
+          );
         } catch (error) {
           setMessage(authorityError(error));
         }
@@ -188,10 +329,10 @@ const AdminDashboard = () => {
 
   const deleteUser = (target) => {
     requestAuditAction({
-      confirmLabel: 'Permanently delete',
-      description: `Permanently delete ${target.displayName || target.email} and all database records configured to cascade? This cannot be undone.`,
+      confirmLabel: 'Erase account',
+      description: `Erase ${target.displayName || target.email}'s identity and login access? Their public contributions remain attributed to Deleted User. This cannot be undone.`,
       destructive: true,
-      title: 'Permanently delete platform user',
+      title: 'Erase and deactivate platform account',
       run: async (reason) => {
         try {
           const response = await axios.delete(`/api/v1/admin/users/${target.id}`, {
@@ -199,7 +340,9 @@ const AdminDashboard = () => {
           });
           setPlatformUsers((current) => current.filter((entry) => entry.id !== target.id));
           setAuditEvents((current) => [response.data.auditEvent, ...current].slice(0, 50));
-          setMessage('User and cascade-owned database records permanently deleted; the action was audited.');
+          setMessage(
+            'Account identity and login access erased; public contributions remain under Deleted User.',
+          );
         } catch (error) {
           setMessage(authorityError(error));
         }
@@ -227,22 +370,30 @@ const AdminDashboard = () => {
     );
   }
 
+  const roleDropdownOptions = isSuperadmin ? SUPERADMIN_ROLE_OPTIONS : MODERATOR_ROLE_OPTIONS;
+
   return (
     <div className="admin-dashboard neo-container">
       <header className="admin-header">
         <div>
           <h1 className="neo-title">Sentinel Command</h1>
-          <p className="subtitle">Audited provider and platform authority workflows</p>
+          <p className="subtitle">
+            {isSuperadmin
+              ? 'Audited provider and platform authority workflows'
+              : 'Platform user moderation and account authority'}
+          </p>
         </div>
         <div className="admin-tabs" aria-label="Administration sections" role="group">
-          <button
-            aria-pressed={activeTab === 'providers'}
-            className={activeTab === 'providers' ? 'active' : ''}
-            onClick={() => setActiveTab('providers')}
-            type="button"
-          >
-            Providers
-          </button>
+          {isSuperadmin && (
+            <button
+              aria-pressed={activeTab === 'providers'}
+              className={activeTab === 'providers' ? 'active' : ''}
+              onClick={() => setActiveTab('providers')}
+              type="button"
+            >
+              Providers
+            </button>
+          )}
           <button
             aria-pressed={activeTab === 'users'}
             className={activeTab === 'users' ? 'active' : ''}
@@ -268,7 +419,7 @@ const AdminDashboard = () => {
         </p>
       )}
 
-      {activeTab === 'providers' && (
+      {isSuperadmin && activeTab === 'providers' && (
         <>
           <section className="admin-section">
             <div className="section-header">
@@ -345,6 +496,7 @@ const AdminDashboard = () => {
                       <th>Provider</th>
                       <th>Decision reason</th>
                       <th>Reviewed</th>
+                      <th>Access</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -355,6 +507,28 @@ const AdminDashboard = () => {
                         </td>
                         <td>{review.decisionReason || 'Approved'}</td>
                         <td>{new Date(review.reviewedAt).toLocaleDateString()}</td>
+                        <td>
+                          <button
+                            className={`neo-button ${
+                              review.organization?.verificationStatus === 'suspended'
+                                ? 'primary'
+                                : 'danger outline'
+                            } small`}
+                            onClick={() =>
+                              updateProviderStatus(
+                                review,
+                                review.organization?.verificationStatus === 'suspended'
+                                  ? 'approved'
+                                  : 'suspended',
+                              )
+                            }
+                            type="button"
+                          >
+                            {review.organization?.verificationStatus === 'suspended'
+                              ? 'Reinstate'
+                              : 'Suspend'}
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -373,7 +547,16 @@ const AdminDashboard = () => {
           </div>
           <div className="admin-search-wrapper">
             <span className="admin-search-icon">
-              <svg fill="none" height="18" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" width="18">
+              <svg
+                fill="none"
+                height="18"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                viewBox="0 0 24 24"
+                width="18"
+              >
                 <circle cx="11" cy="11" r="8" />
                 <line x1="21" x2="16.65" y1="21" y2="16.65" />
               </svg>
@@ -419,8 +602,13 @@ const AdminDashboard = () => {
                 <tbody>
                   {filteredUsers.map((entry) => {
                     const isSelf = entry.id === user.id;
+                    const isTargetSuperadmin = entry.platformRole === 'superadmin';
+                    const isProtectedFromModerator = isModerator && isTargetSuperadmin;
                     const displayName = entry.displayName || entry.username || entry.email;
                     const initials = getInitials(displayName, entry.email);
+                    const isSuspended = entry.status === 'suspended';
+                    const formattedExpiry = formatExpiration(entry.suspensionExpiresAt);
+
                     return (
                       <tr
                         className={entry.platformRole === 'superadmin' ? 'superadmin-row' : ''}
@@ -445,20 +633,32 @@ const AdminDashboard = () => {
                           </span>
                         </td>
                         <td>
-                          <span className={`role-pill ${entry.status}`}>
-                            <span className="status-dot" />
-                            {entry.status}
-                          </span>
+                          <div className="status-cell-wrapper">
+                            <span className={`role-pill ${entry.status}`}>
+                              <span className="status-dot" />
+                              {entry.status}
+                            </span>
+                            {isSuspended && formattedExpiry && (
+                              <small className="suspension-expiry-badge">
+                                Until {formattedExpiry}
+                              </small>
+                            )}
+                          </div>
                         </td>
                         <td>
                           {isSelf ? (
                             <span className="frozen-text">
-                              Superadmin <span className="frozen-tag">current account</span>
+                              {entry.platformRole}{' '}
+                              <span className="frozen-tag">current account</span>
+                            </span>
+                          ) : isProtectedFromModerator ? (
+                            <span className="frozen-text">
+                              Superadmin <span className="frozen-tag">protected</span>
                             </span>
                           ) : (
                             <AppDropdown
-                              label={`Platform role for ${entry.username}`}
-                              options={roleOptions}
+                              label={`Platform role for ${displayName}`}
+                              options={roleDropdownOptions}
                               value={entry.platformRole}
                               onChange={(value) => updateRole(entry, value)}
                             />
@@ -466,41 +666,56 @@ const AdminDashboard = () => {
                         </td>
                         <td className="admin-actions-cell">
                           <div className="admin-actions">
-                            {!isSelf && entry.status === 'active' && (
+                            {isProtectedFromModerator ? (
+                              <span className="protected-indicator">Protected account</span>
+                            ) : isSelf ? (
+                              <span className="protected-indicator">Current account</span>
+                            ) : (
                               <>
+                                {entry.status === 'active' && (
+                                  <>
+                                    <button
+                                      className="neo-button warning outline small"
+                                      onClick={() => updateStatus(entry, 'suspended')}
+                                      type="button"
+                                    >
+                                      Suspend
+                                    </button>
+                                    <button
+                                      className="neo-button danger outline small"
+                                      onClick={() => updateStatus(entry, 'banned')}
+                                      type="button"
+                                    >
+                                      Ban
+                                    </button>
+                                  </>
+                                )}
+                                {entry.status === 'suspended' && (
+                                  <button
+                                    className="neo-button primary small"
+                                    onClick={() => updateStatus(entry, 'active')}
+                                    type="button"
+                                  >
+                                    Reactivate
+                                  </button>
+                                )}
+                                {entry.status === 'banned' && (
+                                  <button
+                                    className="neo-button primary small"
+                                    onClick={() => updateStatus(entry, 'active')}
+                                    type="button"
+                                  >
+                                    Restore
+                                  </button>
+                                )}
                                 <button
-                                  className="neo-button warning outline small"
-                                  onClick={() => updateStatus(entry, 'suspended')}
+                                  className="neo-button danger small"
+                                  onClick={() => deleteUser(entry)}
                                   type="button"
                                 >
-                                  Suspend
-                                </button>
-                                <button
-                                  className="neo-button danger outline small"
-                                  onClick={() => updateStatus(entry, 'banned')}
-                                  type="button"
-                                >
-                                  Ban
+                                  Erase
                                 </button>
                               </>
-                            )}
-                            {!isSelf && entry.status !== 'active' && (
-                              <button
-                                className="neo-button primary small"
-                                onClick={() => updateStatus(entry, 'active')}
-                                type="button"
-                              >
-                                Restore
-                              </button>
-                            )}
-                            {!isSelf && (
-                              <button
-                                className="neo-button danger small"
-                                onClick={() => deleteUser(entry)}
-                                type="button"
-                              >
-                                Delete
-                              </button>
                             )}
                           </div>
                         </td>
@@ -557,6 +772,95 @@ const AdminDashboard = () => {
         </section>
       )}
 
+      {/* Temporary Suspension Modal */}
+      {suspendTarget && (
+        <AccessibleDialog
+          label="Temporary User Suspension"
+          onClose={closeSuspendDialog}
+          overlayClassName="admin-audit-dialog-backdrop"
+          surfaceClassName="admin-audit-dialog"
+        >
+          <form onSubmit={submitSuspension}>
+            <div className="admin-audit-dialog-heading">
+              <div>
+                <p className="admin-audit-kicker">Moderation Control</p>
+                <h2>Suspend User Account</h2>
+              </div>
+              <button
+                aria-label="Close suspension dialog"
+                className="admin-audit-close"
+                disabled={suspendSubmitting}
+                onClick={closeSuspendDialog}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            <p className="admin-audit-description">
+              Temporarily suspend{' '}
+              <strong>{suspendTarget.displayName || suspendTarget.email}</strong>. All active
+              sessions will be revoked immediately. The account will automatically reactivate when
+              the suspension duration expires.
+            </p>
+
+            <div className="admin-suspension-duration-group">
+              <label className="admin-audit-label" id="suspension-duration-label">
+                Suspension Duration
+              </label>
+              <AppDropdown
+                label="Suspension Duration"
+                options={SUSPENSION_DURATIONS}
+                value={suspendDuration}
+                onChange={setSuspendDuration}
+              />
+              <p className="admin-suspension-preview">
+                Expires on: <strong>{computedSuspensionExpiry}</strong>
+              </p>
+            </div>
+
+            <label className="admin-audit-label" htmlFor="admin-suspend-reason">
+              Audit Reason
+            </label>
+            <textarea
+              aria-describedby="admin-suspend-help admin-suspend-error"
+              autoFocus
+              id="admin-suspend-reason"
+              maxLength="500"
+              onChange={(event) => {
+                setSuspendReason(event.target.value);
+                if (suspendReasonError) setSuspendReasonError('');
+              }}
+              placeholder="Explain why this temporary suspension is required (minimum 12 characters)"
+              rows="4"
+              value={suspendReason}
+            />
+            <div className="admin-audit-field-meta">
+              <span id="admin-suspend-help">Minimum 12 characters required</span>
+              <span>{suspendReason.trim().length}/500</span>
+            </div>
+            {suspendReasonError && (
+              <p className="admin-audit-error" id="admin-suspend-error" role="alert">
+                {suspendReasonError}
+              </p>
+            )}
+            <div className="admin-audit-dialog-actions">
+              <button
+                className="neo-button"
+                disabled={suspendSubmitting}
+                onClick={closeSuspendDialog}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button className="neo-button warning" disabled={suspendSubmitting} type="submit">
+                {suspendSubmitting ? 'Suspending…' : 'Suspend Account'}
+              </button>
+            </div>
+          </form>
+        </AccessibleDialog>
+      )}
+
+      {/* General Audited Action Modal */}
       {auditAction && (
         <AccessibleDialog
           label={auditAction.title}

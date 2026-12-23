@@ -266,6 +266,28 @@ function createMemoryOrganizationRepository(seed = {}) {
       return clone({ organization: organizations.get(organization.id), review: decided });
     },
 
+    async setOrganizationVerificationStatus({ organizationId, status, updatedAt }) {
+      const organization = organizations.get(organizationId);
+      if (!organization) return null;
+      const updated = {
+        ...organization,
+        revision: organization.revision + 1,
+        updatedAt,
+        verificationStatus: status,
+      };
+      organizations.set(organizationId, updated);
+      return clone(updated);
+    },
+
+    async archiveOrganization({ organizationId, archivedAt }) {
+      const organization = organizations.get(organizationId);
+      if (!organization) return null;
+      organizations.delete(organizationId);
+      for (const [key, membership] of memberships)
+        if (membership.organizationId === organizationId) memberships.delete(key);
+      return clone({ ...organization, deletedAt: archivedAt, verificationStatus: 'suspended' });
+    },
+
     snapshot() {
       return clone({
         invitations: [...invitations.values()],

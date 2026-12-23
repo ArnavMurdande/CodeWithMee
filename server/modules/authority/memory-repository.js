@@ -63,7 +63,10 @@ function createMemoryAuthorityRepository(seed = {}) {
 
   function currentActor(actorUserId) {
     const actor = users.get(actorUserId);
-    return actor?.status === 'active' && actor.platformRole === 'superadmin' ? actor : null;
+    return actor?.status === 'active' &&
+      (actor.platformRole === 'superadmin' || actor.platformRole === 'moderator')
+      ? actor
+      : null;
   }
 
   return Object.freeze({
@@ -106,13 +109,30 @@ function createMemoryAuthorityRepository(seed = {}) {
       return clone({ auditEvent, outcome: 'updated', user });
     },
 
-    async changeAccountStatus({ actorUserId, event, expectedRevision, status, targetUserId }) {
-      if (!currentActor(actorUserId)) return { outcome: 'actor_not_authorized' };
+    async changeAccountStatus({
+      actorRole,
+      actorUserId,
+      durationDays,
+      event,
+      expectedRevision,
+      status,
+      targetUserId,
+    }) {
+      const actor = currentActor(actorUserId);
+      if (!actor) return { outcome: 'actor_not_authorized' };
+      const isModerator = actor.platformRole === 'moderator';
+
       const target = users.get(targetUserId);
       if (!target) return { outcome: 'user_not_found' };
       if (actorUserId === targetUserId) return { outcome: 'self_change_denied' };
+
+      if (isModerator && target.platformRole === 'superadmin') {
+        return { outcome: 'actor_not_authorized' };
+      }
+
       if (target.authorityRevision !== expectedRevision) return { outcome: 'revision_conflict' };
-      if (target.status === status) return { outcome: 'no_change' };
+      if (target.status === status && status !== 'suspended') return { outcome: 'no_change' };
+
       if (
         target.platformRole === 'superadmin' &&
         target.status === 'active' &&
@@ -121,38 +141,77 @@ function createMemoryAuthorityRepository(seed = {}) {
       ) {
         return { outcome: 'last_superadmin' };
       }
+
       const beforeState = {
         authorityRevision: target.authorityRevision,
         platformRole: target.platformRole,
         status: target.status,
+        suspendedAt: target.suspendedAt || null,
+        suspendedByUserId: target.suspendedByUserId || null,
+        suspensionExpiresAt: target.suspensionExpiresAt || null,
       };
+
+      let suspendedAt = null;
+      let suspensionExpiresAt = null;
+      let suspendedByUserId = null;
+
+      if (status === 'suspended') {
+        suspendedAt = event.occurredAt;
+        suspensionExpiresAt = new Date(
+          new Date(event.occurredAt).getTime() + durationDays * 86400000,
+        );
+        suspendedByUserId = actorUserId;
+      }
+
       const user = {
         ...target,
         authorityRevision: target.authorityRevision + 1,
         status,
+        suspendedAt,
+        suspendedByUserId,
+        suspensionExpiresAt,
         updatedAt: event.occurredAt,
       };
       users.set(user.id, user);
+
       const revokedSessionCount =
         status === 'active' ? 0 : revokeSessionsForUser(user.id, event.occurredAt);
+
       const auditEvent = appendEvent(event, {
         afterState: {
           authorityRevision: user.authorityRevision,
           platformRole: user.platformRole,
           status: user.status,
+          suspendedAt: user.suspendedAt ? new Date(user.suspendedAt).toISOString() : null,
+          suspendedByUserId: user.suspendedByUserId || null,
+          suspensionExpiresAt: user.suspensionExpiresAt
+            ? new Date(user.suspensionExpiresAt).toISOString()
+            : null,
         },
         beforeState,
         organizationId: null,
         targetUserId: user.id,
       });
+
       return clone({ auditEvent, outcome: 'updated', revokedSessionCount, user });
     },
 
-    async deleteUser({ actorUserId, event, expectedRevision, targetUserId }) {
-      if (!currentActor(actorUserId)) return { outcome: 'actor_not_authorized' };
+    async deleteUser({ actorRole, actorUserId, event, expectedRevision, targetUserId }) {
+      const actor = currentActor(actorUserId);
+      if (!actor) return { outcome: 'actor_not_authorized' };
+      const isModerator = actor.platformRole === 'moderator';
+
       const target = users.get(targetUserId);
       if (!target) return { outcome: 'user_not_found' };
       if (actorUserId === targetUserId) return { outcome: 'self_change_denied' };
+
+      if (
+        isModerator &&
+        (target.platformRole === 'superadmin' || target.platformRole === 'moderator')
+      ) {
+        return { outcome: 'actor_not_authorized' };
+      }
+
       if (target.authorityRevision !== expectedRevision) return { outcome: 'revision_conflict' };
       if (
         target.platformRole === 'superadmin' &&
@@ -172,21 +231,58 @@ function createMemoryAuthorityRepository(seed = {}) {
       for (const [sessionId, session] of sessions.entries()) {
         if (session.userId === targetUserId) sessions.delete(sessionId);
       }
-      users.delete(targetUserId);
       const auditEvent = appendEvent(event, {
         afterState: {},
         beforeState,
         organizationId: null,
         targetUserId,
       });
-      return clone({ auditEvent, deletedUserId: targetUserId, outcome: 'updated', revokedSessionCount });
+      users.set(targetUserId, {
+        ...target,
+        authorityRevision: target.authorityRevision + 1,
+        avatarUrl: null,
+        deletedAt: event.occurredAt,
+        displayName: 'Deleted User',
+        email: `deleted-${targetUserId.replaceAll('-', '')}@invalid.codewithmee`,
+        emailVerifiedAt: null,
+        platformRole: 'learner',
+        status: 'deletion_pending',
+        suspendedAt: null,
+        suspendedByUserId: null,
+        suspensionExpiresAt: null,
+        username: null,
+        updatedAt: event.occurredAt,
+      });
+      return clone({
+        auditEvent,
+        deletedUserId: targetUserId,
+        outcome: 'updated',
+        revokedSessionCount,
+      });
     },
 
-    async changePlatformRole({ actorUserId, event, expectedRevision, platformRole, targetUserId }) {
-      if (!currentActor(actorUserId)) return { outcome: 'actor_not_authorized' };
+    async changePlatformRole({
+      actorRole,
+      actorUserId,
+      event,
+      expectedRevision,
+      platformRole,
+      targetUserId,
+    }) {
+      const actor = currentActor(actorUserId);
+      if (!actor) return { outcome: 'actor_not_authorized' };
+      const isModerator = actor.platformRole === 'moderator';
+
       const target = users.get(targetUserId);
       if (!target) return { outcome: 'user_not_found' };
       if (actorUserId === targetUserId) return { outcome: 'self_change_denied' };
+
+      if (isModerator) {
+        if (target.platformRole === 'superadmin' || platformRole === 'superadmin') {
+          return { outcome: 'actor_not_authorized' };
+        }
+      }
+
       if (target.authorityRevision !== expectedRevision) return { outcome: 'revision_conflict' };
       if (target.platformRole === platformRole) return { outcome: 'no_change' };
       if (
@@ -236,10 +332,20 @@ function createMemoryAuthorityRepository(seed = {}) {
       });
     },
 
-    async listAuditEvents({ before = null, limit = 50 } = {}) {
+    async listAuditEvents({ before = null, isSuperadmin = true, limit = 50 } = {}) {
+      const allowedActions = [
+        'account_status_change',
+        'platform_role_change',
+        'account_delete',
+        'account_suspension_expired',
+        'challenge_comment_moderated',
+        'content_comment_deleted',
+        'content_post_deleted',
+      ];
       return clone(
         [...auditEvents.values()]
           .filter((event) => !before || event.occurredAt < before)
+          .filter((event) => isSuperadmin || allowedActions.includes(event.action))
           .sort((left, right) => {
             const timeDifference = right.occurredAt.getTime() - left.occurredAt.getTime();
             return timeDifference || right.id.localeCompare(left.id);
@@ -251,6 +357,7 @@ function createMemoryAuthorityRepository(seed = {}) {
     async listUsers({ limit = 50 } = {}) {
       return clone(
         [...users.values()]
+          .filter((user) => !user.deletedAt)
           .sort((left, right) => {
             const leftTime = new Date(left.createdAt || 0).getTime();
             const rightTime = new Date(right.createdAt || 0).getTime();

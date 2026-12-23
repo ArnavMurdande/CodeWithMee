@@ -155,3 +155,83 @@ body {
     outline-color: Highlight;
   }
 }
+/* Shared accessible modal used by destructive and audited actions. */
+.cwm-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--cwm-z-header, 1000) + 20);
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 1rem;
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.cwm-dialog-surface {
+  width: min(32rem, 100%);
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 1.25rem;
+  padding: clamp(1.1rem, 4vw, 1.75rem);
+  color: #f6f7fb;
+  background: #15161d;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+}
+
+.cwm-dialog-surface form {
+  display: grid;
+  gap: 1rem;
+}
+.cwm-dialog-surface h2,
+.cwm-dialog-surface p {
+  margin: 0;
+}
+.cwm-dialog-surface textarea {
+  width: 100%;
+  min-height: 7rem;
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 0.75rem;
+  padding: 0.8rem;
+  color: inherit;
+  background: #0f1015;
+}
+.cwm-dialog-surface .provider-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+.cwm-dialog-surface button {
+  border: 0;
+  border-radius: 999px;
+  padding: 0.7rem 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cwm-dialog-surface .provider-button--danger {
+  color: #ffb0b0;
+  background: rgba(255, 100, 100, 0.16);
+}
+.cwm-dialog-surface button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+@media (max-width: 520px) {
+  .cwm-dialog-backdrop {
+    align-items: end;
+    padding: 0.75rem;
+  }
+  .cwm-dialog-surface {
+    border-radius: 1.25rem 1.25rem 0.75rem 0.75rem;
+  }
+  .cwm-dialog-surface .provider-row {
+    flex-direction: column-reverse;
+  }
+  .cwm-dialog-surface button {
+    width: 100%;
+  }
+}

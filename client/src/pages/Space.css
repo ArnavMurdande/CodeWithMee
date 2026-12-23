@@ -571,12 +571,18 @@
 }
 
 /* Delete button */
+.comment-action-bar .action-btn.comment-delete-btn,
 .comment-action-bar .action-btn.delete-btn {
   color: rgba(255, 255, 255, 0.4);
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
 }
+.comment-action-bar .action-btn.comment-delete-btn:hover,
 .comment-action-bar .action-btn.delete-btn:hover {
   color: #ff6b6b;
-  background: transparent;
+  background: rgba(255, 107, 107, 0.12);
 }
 
 /* ===== AWARDS ===== */

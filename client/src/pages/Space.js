@@ -98,10 +98,9 @@ const SpaceComment = ({ comment, postId, token, onAction, depth = 0 }) => {
   };
 
   // Fix context logic for auth checks - matching Space feed logic
-  const isCompany = user?.accountType === 'company';
   const isAuthor = user?._id === (comment.author?._id || comment.author);
-  const canDelete =
-    isAuthor || (!isCompany && (user?.role === 'superadmin' || user?.role === 'moderator'));
+  const userRole = String(user?.platformRole || user?.role || '').toLowerCase();
+  const canDelete = isAuthor || ['superadmin', 'moderator', 'support'].includes(userRole);
 
   const awardCounts = {};
   (comment.awards || []).forEach((a) => {
@@ -285,28 +284,26 @@ const SpaceComment = ({ comment, postId, token, onAction, depth = 0 }) => {
                 🔖 {comment.saves?.includes(user?._id) ? 'Unsave' : 'Save'}
               </button>
               {canDelete && (
-                <>
-                  <div className="action-spacer" />
-                  <button
-                    className="action-btn delete-btn"
-                    onClick={handleDelete}
-                    title="Delete comment"
+                <button
+                  className="action-btn comment-delete-btn"
+                  onClick={handleDelete}
+                  title="Delete comment"
+                  type="button"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
                   >
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                    >
-                      <path d="M3 6h18" />
-                      <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6" />
-                      <path d="M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-                    </svg>
-                    Delete
-                  </button>
-                </>
+                    <path d="M3 6h18" />
+                    <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6" />
+                    <path d="M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+                  </svg>
+                  <span>Delete</span>
+                </button>
               )}
             </div>
 
@@ -386,13 +383,15 @@ const SpaceComment = ({ comment, postId, token, onAction, depth = 0 }) => {
 
 const Space = () => {
   const { token, user: authenticatedUser } = useContext(AuthContext);
-  const user = authenticatedUser ? {
-    ...authenticatedUser,
-    _id: authenticatedUser.id || authenticatedUser._id,
-    role: authenticatedUser.platformRole || authenticatedUser.role,
-    profilePictureUrl: authenticatedUser.avatarUrl || authenticatedUser.profilePictureUrl,
-    isBanned: authenticatedUser.status === 'banned' || authenticatedUser.isBanned,
-  } : null;
+  const user = authenticatedUser
+    ? {
+        ...authenticatedUser,
+        _id: authenticatedUser.id || authenticatedUser._id,
+        role: authenticatedUser.platformRole || authenticatedUser.role,
+        profilePictureUrl: authenticatedUser.avatarUrl || authenticatedUser.profilePictureUrl,
+        isBanned: authenticatedUser.status === 'banned' || authenticatedUser.isBanned,
+      }
+    : null;
   const [activeTab, setActiveTab] = useState('feed'); // 'feed', 'leaderboards', 'projects', 'profile'
 
   // Data State
@@ -539,7 +538,9 @@ const Space = () => {
 
   const fetchLeaderboard = async () => {
     try {
-      const res = await axios.get(`/api/v1/space/leaderboard?timeframe=${lbTime}&filter=${lbFilter}`);
+      const res = await axios.get(
+        `/api/v1/space/leaderboard?timeframe=${lbTime}&filter=${lbFilter}`,
+      );
       setLeaderboard(res.data);
     } catch {
       console.error('Failed to fetch leaderboard');
@@ -611,7 +612,9 @@ const Space = () => {
       setLoadError(false);
       const [leaderboardResponse, postsResponse, projectsResponse] = await Promise.all([
         axios.get(`/api/v1/space/leaderboard?timeframe=${lbTime}&filter=${lbFilter}`),
-        axios.get(`/api/v1/space/posts?feedType=${feedType}&sort=${feedSort}&timeframe=${feedTime}`),
+        axios.get(
+          `/api/v1/space/posts?feedType=${feedType}&sort=${feedSort}&timeframe=${feedTime}`,
+        ),
         axios.get('/api/v1/space/projects'),
       ]);
       setLeaderboard(leaderboardResponse.data);
@@ -700,7 +703,10 @@ const Space = () => {
 
   const toggleMilestone = async (projectId, milestoneId) => {
     try {
-      const res = await axios.put(`/api/v1/space/projects/${projectId}/milestone/${milestoneId}`, {});
+      const res = await axios.put(
+        `/api/v1/space/projects/${projectId}/milestone/${milestoneId}`,
+        {},
+      );
       setProjects(projects.map((p) => (p._id === projectId ? res.data : p)));
     } catch {
       alert('Failed to update milestone');
@@ -732,7 +738,8 @@ const Space = () => {
     setIsPosting(true);
     try {
       const fileIds = [];
-      for (const file of attachments) fileIds.push(await uploadSecureFile(file, 'social_image', { makePublic: true }));
+      for (const file of attachments)
+        fileIds.push(await uploadSecureFile(file, 'social_image', { makePublic: true }));
       const res = await axios.post('/api/v1/space/posts', { content: draftContent, fileIds });
       setPosts([res.data, ...posts]);
       setDraftContent('');
@@ -846,7 +853,8 @@ const Space = () => {
   // Check if the current user has permission to delete a post or comment
   const canManageContext = (authorId) => {
     if (authorId === user?._id) return true;
-    if (!isCompany && (user?.role === 'moderator' || user?.role === 'superadmin')) return true;
+    const role = String(user?.platformRole || user?.role || '').toLowerCase();
+    if (['moderator', 'superadmin', 'support'].includes(role)) return true;
     return false;
   };
 

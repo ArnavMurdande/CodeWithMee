@@ -779,7 +779,7 @@
   box-shadow: 0 6px 20px rgba(0, 248, 241, 0.35);
 }
 
-.delete-btn {
+.pathways-container .delete-btn {
   width: 42px;
   height: 42px;
   min-width: 42px;
@@ -798,13 +798,13 @@
   padding: 0;
 }
 
-.delete-btn svg {
+.pathways-container .delete-btn svg {
   width: 18px;
   height: 18px;
   stroke: currentColor;
 }
 
-.delete-btn:hover {
+.pathways-container .delete-btn:hover {
   background: rgba(255, 82, 82, 0.3);
   border-color: rgba(255, 82, 82, 0.6);
   transform: scale(1.05);
@@ -961,7 +961,7 @@
     font-size: 0.88rem;
   }
 
-  .delete-btn {
+  .pathways-container .delete-btn {
     width: 40px;
     height: 40px;
     min-width: 40px;

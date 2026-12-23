@@ -22,13 +22,58 @@ function createMemoryIdentityRepository(seed = {}) {
   const oneTimeTokens = new Map(
     (seed.oneTimeTokens || []).map((token) => [token.id, clone(token)]),
   );
-  const themes = new Map(
-    (seed.themes || []).map(({ userId, theme }) => [userId, clone(theme)]),
-  );
+  const themes = new Map((seed.themes || []).map(({ userId, theme }) => [userId, clone(theme)]));
   const privacySettings = new Map();
+  const auditEvents = [];
 
   function findStoredUserByEmail(normalizedEmail) {
     return [...users.values()].find((user) => user.email === normalizedEmail) || null;
+  }
+
+  function reactivateIfSuspensionExpired(user) {
+    if (!user || user.status !== 'suspended' || !user.suspensionExpiresAt) {
+      return user;
+    }
+    const now = new Date();
+    if (new Date(user.suspensionExpiresAt) > now) {
+      return user;
+    }
+    const beforeState = {
+      authorityRevision: user.authorityRevision || 1,
+      status: user.status,
+      suspendedAt: user.suspendedAt,
+      suspendedByUserId: user.suspendedByUserId,
+      suspensionExpiresAt: user.suspensionExpiresAt,
+    };
+    const nextRevision = (user.authorityRevision || 1) + 1;
+    const reactivated = {
+      ...user,
+      authorityRevision: nextRevision,
+      status: 'active',
+      suspendedAt: null,
+      suspendedByUserId: null,
+      suspensionExpiresAt: null,
+      updatedAt: now,
+    };
+    users.set(user.id, reactivated);
+    auditEvents.push({
+      action: 'account_suspension_expired',
+      actorUserId: null,
+      afterState: {
+        authorityRevision: nextRevision,
+        status: 'active',
+        suspendedAt: null,
+        suspendedByUserId: null,
+        suspensionExpiresAt: null,
+      },
+      beforeState,
+      id: randomUUID(),
+      occurredAt: now,
+      reason: 'Temporary suspension duration expired; account automatically reactivated',
+      source: 'system',
+      targetUserId: user.id,
+    });
+    return reactivated;
   }
 
   return Object.freeze({
@@ -67,11 +112,13 @@ function createMemoryIdentityRepository(seed = {}) {
     },
 
     async findUserByEmail(normalizedEmail) {
-      return clone(findStoredUserByEmail(normalizedEmail));
+      const user = findStoredUserByEmail(normalizedEmail);
+      return clone(reactivateIfSuspensionExpired(user));
     },
 
     async findUserById(userId) {
-      return clone(users.get(userId) || null);
+      const user = users.get(userId) || null;
+      return clone(reactivateIfSuspensionExpired(user));
     },
 
     async findIdentity(provider, providerSubject) {
@@ -280,6 +327,7 @@ function createMemoryIdentityRepository(seed = {}) {
 
     snapshot() {
       return clone({
+        auditEvents: [...auditEvents],
         identities: [...identities.values()],
         oneTimeTokens: [...oneTimeTokens.values()],
         sessions: [...sessions.values()],

@@ -366,71 +366,75 @@ tbody tr:hover {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
 
-.save-btn,
-.delete-btn {
-  width: 28px !important;
-  height: 28px !important;
-  min-width: 28px !important;
-  min-height: 28px !important;
-  padding: 0 !important;
-  border-radius: 50% !important;
-  background: transparent !important;
-  border: 1px solid transparent !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
+.challenges-page .save-btn,
+.challenges-page .delete-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  box-shadow: none !important;
-  transition: all 0.2s ease !important;
+  box-shadow: none;
+  transition: all 0.2s ease;
 }
 
-.save-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1) !important;
-  border-color: rgba(255, 255, 255, 0.15) !important;
+.challenges-page .save-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.15);
   transform: translateY(-1px);
 }
 
-.delete-btn:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.25) !important;
-  border-color: rgba(239, 68, 68, 0.5) !important;
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.35) !important;
+.challenges-page .delete-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: rgba(239, 68, 68, 0.5);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.35);
   transform: translateY(-1px) scale(1.1);
 }
 
-.save-btn .save-icon,
-.delete-btn .delete-icon {
-  width: 15px !important;
-  height: 15px !important;
+.challenges-page .save-btn .save-icon,
+.challenges-page .delete-btn .delete-icon {
+  width: 15px;
+  height: 15px;
 }
 
-.save-btn .save-icon {
+.challenges-page .save-btn .save-icon {
   stroke: #60a5fa;
-  transition: fill 0.2s, stroke 0.2s;
+  transition:
+    fill 0.2s,
+    stroke 0.2s;
 }
 
-.save-btn.saved .save-icon {
+.challenges-page .save-btn.saved .save-icon {
   fill: #3b82f6;
   stroke: #3b82f6;
 }
 
-.delete-btn .delete-icon {
+.challenges-page .delete-btn .delete-icon {
   stroke: #f87171;
-  transition: stroke 0.2s ease, transform 0.2s ease;
+  transition:
+    stroke 0.2s ease,
+    transform 0.2s ease;
 }
 
-.delete-btn:hover:not(:disabled) .delete-icon {
-  stroke: #ff4d4d !important;
+.challenges-page .delete-btn:hover:not(:disabled) .delete-icon {
+  stroke: #ff4d4d;
 }
 
-.delete-btn:disabled {
-  background: transparent !important;
-  border-color: transparent !important;
+.challenges-page .delete-btn:disabled {
+  background: transparent;
+  border-color: transparent;
   opacity: 0.35;
   cursor: not-allowed;
-  transform: none !important;
+  transform: none;
 }
 
-.delete-btn:disabled .delete-icon {
+.challenges-page .delete-btn:disabled .delete-icon {
   stroke: #888;
 }
 

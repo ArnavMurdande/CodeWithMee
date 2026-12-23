@@ -165,8 +165,7 @@ function createOrganizationService({
     const result = evaluatePermission({
       context: {
         ...context,
-        recentAuthentication:
-          !requireRecentAuthentication || recentAuthentication(authentication),
+        recentAuthentication: !requireRecentAuthentication || recentAuthentication(authentication),
       },
       permission,
       principal: authentication?.principal,
@@ -283,6 +282,49 @@ function createOrganizationService({
       });
     },
 
+    async setProviderStatus(authentication, organizationId, rawInput = {}) {
+      requirePermission(PERMISSION.ORGANIZATION_VERIFICATION_REVIEW, authentication);
+      const status = rawInput.status;
+      if (
+        ![
+          ORGANIZATION_VERIFICATION_STATUS.APPROVED,
+          ORGANIZATION_VERIFICATION_STATUS.SUSPENDED,
+        ].includes(status)
+      ) {
+        throw new OrganizationError('invalid_provider_status');
+      }
+      const reason = normalizeText(rawInput.reason);
+      if (reason.length < 12 || reason.length > 500)
+        throw new OrganizationError('invalid_verification_reason');
+      const organization = await repository.setOrganizationVerificationStatus({
+        actorUserId: authentication.principal.userId,
+        organizationId,
+        reason,
+        status,
+        updatedAt: now(),
+      });
+      if (!organization) throw new OrganizationError('organization_not_found', 404);
+      return organizationDto(organization, { privateView: true });
+    },
+
+    async archiveOrganization(authentication, organizationId, rawInput = {}) {
+      const context = await contextFor(authentication, organizationId);
+      requirePermission(PERMISSION.ORGANIZATION_UPDATE, authentication, context);
+      if (context.membership.role !== ORGANIZATION_ROLE.OWNER)
+        throw new OrganizationError('organization_owner_required', 403);
+      const reason = normalizeText(rawInput.reason);
+      if (reason.length < 12 || reason.length > 500)
+        throw new OrganizationError('invalid_verification_reason');
+      const organization = await repository.archiveOrganization({
+        actorUserId: authentication.principal.userId,
+        organizationId,
+        reason,
+        archivedAt: now(),
+      });
+      if (!organization) throw new OrganizationError('organization_not_found', 404);
+      return organizationDto(organization, { privateView: true });
+    },
+
     async getOrganization(authentication, organizationId) {
       const context = await contextFor(authentication, organizationId);
       const isPublic =
@@ -375,9 +417,14 @@ function createOrganizationService({
     },
 
     async listVerificationReviews(authentication, status = 'pending_review') {
-      requirePermission(PERMISSION.ORGANIZATION_VERIFICATION_REVIEW, authentication, {}, {
-        requireRecentAuthentication: false,
-      });
+      requirePermission(
+        PERMISSION.ORGANIZATION_VERIFICATION_REVIEW,
+        authentication,
+        {},
+        {
+          requireRecentAuthentication: false,
+        },
+      );
       const allowed = ['', 'pending_review', 'approved', 'rejected'];
       if (!allowed.includes(status || '')) throw new OrganizationError('invalid_review_status');
       const reviews = await repository.listVerificationReviews(status || null);

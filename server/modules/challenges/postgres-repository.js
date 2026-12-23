@@ -1,7 +1,10 @@
 'use strict';
 
 function isUuid(val) {
-  return typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+  return (
+    typeof val === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val)
+  );
 }
 
 function encodeCursor(createdAt, id) {
@@ -25,7 +28,24 @@ function decodeCursor(cursorStr) {
 function createPostgresChallengeRepository(pool) {
   if (!pool) throw new Error('PostgreSQL pool is required.');
 
-  async function createChallenge(authorUserId, { title, difficulty, score, tags, description, constraints, constraintsText, referenceSolution, solution, starterTemplates, visibleTestCases, hiddenTestCases, testCases }) {
+  async function createChallenge(
+    authorUserId,
+    {
+      title,
+      difficulty,
+      score,
+      tags,
+      description,
+      constraints,
+      constraintsText,
+      referenceSolution,
+      solution,
+      starterTemplates,
+      visibleTestCases,
+      hiddenTestCases,
+      testCases,
+    },
+  ) {
     if (!isUuid(authorUserId)) throw new Error('Valid author user ID is required.');
 
     return pool.withTransaction ? pool.withTransaction(execute) : execute(pool);
@@ -41,7 +61,7 @@ function createPostgresChallengeRepository(pool) {
           Math.min(10, Math.max(1, Number(score) || 10)),
           authorUserId,
           JSON.stringify(Array.isArray(tags) ? tags.slice(0, 20) : []),
-        ]
+        ],
       );
       const challenge = challengeRes.rows[0];
 
@@ -55,7 +75,7 @@ function createPostgresChallengeRepository(pool) {
           JSON.stringify(starterTemplates || {}),
           constraintsText || constraints || '',
           referenceSolution || solution || '',
-        ]
+        ],
       );
       const version = versionRes.rows[0];
 
@@ -73,7 +93,13 @@ function createPostgresChallengeRepository(pool) {
           `INSERT INTO challenge_test_cases (version_id, position, input, expected_output, visibility)
            VALUES ($1, $2, $3, $4, $5::"challenge_test_visibility")
            RETURNING id, version_id, position, input, expected_output, visibility`,
-          [version.id, idx, tc.input || '', tc.expectedOutput || tc.expected_output || '', visibility]
+          [
+            version.id,
+            idx,
+            tc.input || '',
+            tc.expectedOutput || tc.expected_output || '',
+            visibility,
+          ],
         );
         insertedTestCases.push(tcRes.rows[0]);
       }
@@ -91,7 +117,7 @@ function createPostgresChallengeRepository(pool) {
       `SELECT c.id, c.title, c.difficulty, c.status, c.score, c.tags, c.created_by_user_id, c.created_at, c.updated_at
        FROM challenges c
        WHERE c.id = $1 AND c.archived_at IS NULL ${statusClause}`,
-      [challengeId]
+      [challengeId],
     );
     if (res.rows.length === 0) return null;
     return res.rows[0];
@@ -112,7 +138,7 @@ function createPostgresChallengeRepository(pool) {
        SET status = $1::"challenge_status", updated_at = NOW()
        WHERE id = $2 AND created_by_user_id = $3 AND archived_at IS NULL ${currentClause}
        RETURNING id, title, difficulty, status, score, tags, created_by_user_id, created_at, updated_at`,
-      params
+      params,
     );
     if (res.rows.length === 0) return null;
     return res.rows[0];
@@ -127,7 +153,7 @@ function createPostgresChallengeRepository(pool) {
        WHERE v.challenge_id = $1
        ORDER BY v.version DESC
        LIMIT 1`,
-      [challengeId]
+      [challengeId],
     );
     if (res.rows.length === 0) return null;
     return res.rows[0];
@@ -142,12 +168,20 @@ function createPostgresChallengeRepository(pool) {
        WHERE version_id = $1
          ${includeHidden ? '' : "AND visibility = 'visible'"}
        ORDER BY position ASC`,
-      [versionId]
+      [versionId],
     );
     return res.rows;
   }
 
-  async function listChallenges({ difficulty, tag, search, status = 'PUBLISHED', userId = null, limit = 20, cursor = null } = {}) {
+  async function listChallenges({
+    difficulty,
+    tag,
+    search,
+    status = 'PUBLISHED',
+    userId = null,
+    limit = 20,
+    cursor = null,
+  } = {}) {
     const params = [];
     const conditions = ['c.archived_at IS NULL'];
 
@@ -208,7 +242,7 @@ function createPostgresChallengeRepository(pool) {
        WHERE ${conditions.join(' AND ')}
        ORDER BY c.created_at DESC, c.id DESC
        LIMIT $${limitIndex}`,
-      params
+      params,
     );
 
     const hasMore = res.rows.length > limit;
@@ -227,7 +261,19 @@ function createPostgresChallengeRepository(pool) {
     };
   }
 
-  async function recordSubmission({ challengeId, versionId, userId, language, code, status, score, passCount, totalCount, failedTestCase, errorMessage }) {
+  async function recordSubmission({
+    challengeId,
+    versionId,
+    userId,
+    language,
+    code,
+    status,
+    score,
+    passCount,
+    totalCount,
+    failedTestCase,
+    errorMessage,
+  }) {
     if (!isUuid(challengeId) || !isUuid(versionId) || !isUuid(userId)) return null;
 
     const client = await pool.connect();
@@ -236,7 +282,7 @@ function createPostgresChallengeRepository(pool) {
 
       const versionCheck = await client.query(
         'SELECT 1 FROM challenge_versions WHERE id = $1 AND challenge_id = $2',
-        [versionId, challengeId]
+        [versionId, challengeId],
       );
       if (versionCheck.rows.length === 0) {
         throw new Error('Specified version does not belong to the challenge.');
@@ -246,7 +292,19 @@ function createPostgresChallengeRepository(pool) {
         `INSERT INTO challenge_submissions (challenge_id, version_id, user_id, language, code, status, score, pass_count, total_count, failed_test_case, error_message, created_at)
          VALUES ($1, $2, $3, $4, $5, $6::"submission_status", $7, $8, $9, $10, $11, NOW())
          RETURNING id, challenge_id, version_id, user_id, language, status, score, pass_count, total_count, failed_test_case, error_message, created_at`,
-        [challengeId, versionId, userId, language, code, status, score, passCount, totalCount, failedTestCase, errorMessage]
+        [
+          challengeId,
+          versionId,
+          userId,
+          language,
+          code,
+          status,
+          score,
+          passCount,
+          totalCount,
+          failedTestCase,
+          errorMessage,
+        ],
       );
 
       if (status === 'ACCEPTED') {
@@ -254,7 +312,7 @@ function createPostgresChallengeRepository(pool) {
           `INSERT INTO challenge_solves (challenge_id, user_id, solved_at)
            VALUES ($1, $2, NOW())
            ON CONFLICT (challenge_id, user_id) DO NOTHING`,
-          [challengeId, userId]
+          [challengeId, userId],
         );
       }
 
@@ -276,7 +334,7 @@ function createPostgresChallengeRepository(pool) {
        VALUES ($1, $2, NOW())
        ON CONFLICT (challenge_id, user_id) DO NOTHING
        RETURNING challenge_id, user_id, solved_at`,
-      [challengeId, userId]
+      [challengeId, userId],
     );
     return res.rows[0];
   }
@@ -310,7 +368,7 @@ function createPostgresChallengeRepository(pool) {
        WHERE ${conditions.join(' AND ')}
        ORDER BY created_at DESC, id DESC
        LIMIT $${limitIndex}`,
-      params
+      params,
     );
 
     const hasMore = res.rows.length > limit;
@@ -353,7 +411,7 @@ function createPostgresChallengeRepository(pool) {
 
   async function toggleBookmark(userId, challengeId) {
     if (!isUuid(userId) || !isUuid(challengeId)) return null;
-    return (pool.withTransaction ? pool.withTransaction(execute) : execute(pool));
+    return pool.withTransaction ? pool.withTransaction(execute) : execute(pool);
     async function execute(client) {
       const removed = await client.query(
         'DELETE FROM challenge_bookmarks WHERE user_id = $1 AND challenge_id = $2 RETURNING challenge_id',
@@ -384,7 +442,10 @@ function createPostgresChallengeRepository(pool) {
         [challengeId, userId, kind],
       );
       if (removed.rowCount) return;
-      await client.query('DELETE FROM challenge_reactions WHERE challenge_id = $1 AND user_id = $2', [challengeId, userId]);
+      await client.query(
+        'DELETE FROM challenge_reactions WHERE challenge_id = $1 AND user_id = $2',
+        [challengeId, userId],
+      );
       await client.query(
         `INSERT INTO challenge_reactions (challenge_id, user_id, kind, created_at)
          SELECT id, $1, $3, NOW() FROM challenges
@@ -409,6 +470,7 @@ function createPostgresChallengeRepository(pool) {
     if (!isUuid(challengeId)) return [];
     const result = await pool.query(
       `SELECT cc.id, cc.parent_id, cc.author_user_id, cc.text, cc.created_at,
+              cc.deleted_at, cc.deleted_by_user_id, cc.deletion_reason, cc.deletion_kind,
               u.display_name, u.username, u.avatar_url,
               COALESCE((SELECT jsonb_agg(user_id) FROM challenge_comment_reactions r WHERE r.comment_id = cc.id AND r.kind = 'like'), '[]'::jsonb) AS likes,
               COALESCE((SELECT jsonb_agg(user_id) FROM challenge_comment_reactions r WHERE r.comment_id = cc.id AND r.kind = 'dislike'), '[]'::jsonb) AS dislikes,
@@ -438,14 +500,18 @@ function createPostgresChallengeRepository(pool) {
   async function setCommentReaction(userId, challengeId, commentId, kind, awardType = null) {
     if (!isUuid(userId) || !isUuid(challengeId) || !isUuid(commentId)) return false;
     if (!['like', 'dislike', 'award'].includes(kind)) return false;
-    if (kind === 'award' && !['star', 'fire', 'heart', 'rocket', 'diamond'].includes(awardType)) return false;
+    if (kind === 'award' && !['star', 'fire', 'heart', 'rocket', 'diamond'].includes(awardType))
+      return false;
     if (kind !== 'award') {
       const removed = await pool.query(
         'DELETE FROM challenge_comment_reactions WHERE comment_id = $1 AND user_id = $2 AND kind = $3 RETURNING comment_id',
         [commentId, userId, kind],
       );
       if (removed.rowCount) return true;
-      await pool.query('DELETE FROM challenge_comment_reactions WHERE comment_id = $1 AND user_id = $2 AND kind IN (\'like\', \'dislike\')', [commentId, userId]);
+      await pool.query(
+        "DELETE FROM challenge_comment_reactions WHERE comment_id = $1 AND user_id = $2 AND kind IN ('like', 'dislike')",
+        [commentId, userId],
+      );
     }
     const result = await pool.query(
       `INSERT INTO challenge_comment_reactions (comment_id, user_id, kind, award_type, created_at)
@@ -457,15 +523,78 @@ function createPostgresChallengeRepository(pool) {
     return result.rowCount === 1;
   }
 
-  async function deleteComment(userId, challengeId, commentId, canModerate = false) {
-    if (!isUuid(userId) || !isUuid(challengeId) || !isUuid(commentId)) return false;
-    const result = await pool.query(
-      `DELETE FROM challenge_comments
-       WHERE id = $1 AND challenge_id = $2 AND (author_user_id = $3 OR $4::boolean)
-       RETURNING id`,
-      [commentId, challengeId, userId, canModerate],
+  async function deleteComment(userId, challengeId, commentId, options = {}) {
+    const { canModerate = false, reason = null } =
+      typeof options === 'boolean' ? { canModerate: options } : options;
+    if (!isUuid(userId) || !isUuid(challengeId) || !isUuid(commentId)) return null;
+
+    const existingResult = await pool.query(
+      `SELECT cc.*, u.platform_role AS author_role
+         FROM challenge_comments cc
+         JOIN users u ON u.id = cc.author_user_id
+        WHERE cc.id = $1 AND cc.challenge_id = $2`,
+      [commentId, challengeId],
     );
-    return result.rowCount === 1;
+    const comment = existingResult.rows[0];
+    if (!comment) return null;
+
+    const isAuthor = comment.author_user_id === userId;
+    if (!isAuthor && !canModerate) {
+      return { denied: true };
+    }
+
+    const deletionText = 'Comment removed by moderation.';
+    const deletionKind = canModerate && !isAuthor ? 'moderation' : 'author';
+
+    await pool.query('DELETE FROM challenge_comment_reactions WHERE comment_id = $1', [commentId]);
+
+    const result = await pool.query(
+      `UPDATE challenge_comments
+          SET text = $1,
+              deleted_at = NOW(),
+              deleted_by_user_id = $2,
+              deletion_reason = $3,
+              deletion_kind = $4
+        WHERE id = $5 AND challenge_id = $6
+        RETURNING id, text, deleted_at, deletion_kind`,
+      [deletionText, userId, reason, deletionKind, commentId, challengeId],
+    );
+
+    if (canModerate && !isAuthor) {
+      await pool
+        .query(
+          `INSERT INTO audit_events
+            (id, actor_user_id, actor_session_id, organization_id, action, target_type,
+             target_id, request_id, reason, source, operator_ref, before_state,
+             after_state, operation_key, occurred_at, created_at)
+           VALUES
+            (gen_random_uuid(), $1, NULL, NULL, 'challenge_comment_moderated', 'comment',
+             $2, NULL, $3, 'api', NULL, $4::jsonb, $5::jsonb, NULL, NOW(), NOW())`,
+          [
+            userId,
+            commentId,
+            reason,
+            JSON.stringify({
+              authorUserId: comment.author_user_id,
+              challengeId,
+              text: comment.text,
+            }),
+            JSON.stringify({
+              deletedAt: result.rows[0].deleted_at,
+              deletionKind,
+              deletionReason: reason,
+            }),
+          ],
+        )
+        .catch(() => undefined);
+    }
+
+    return {
+      comment: result.rows[0],
+      isAuthor,
+      originalComment: comment,
+      success: true,
+    };
   }
 
   async function getLeaderboard(limit = 50) {

@@ -100,6 +100,8 @@ The generated OpenAPI document remains canonical. All current operations are lis
 | `POST`   | `/organization-invitations/{token}/accept`           | `acceptOrganizationInvitation`    |
 | `GET`    | `/admin/provider-verifications`                      | `listProviderVerificationReviews` |
 | `POST`   | `/admin/provider-verifications/{reviewId}/decision`  | `decideProviderVerification`      |
+| `PATCH`  | `/admin/providers/{organizationId}/status`           | `setProviderStatus`               |
+| `DELETE` | `/organizations/{organizationId}`                    | `archiveOrganization`             |
 | `GET`    | `/organizations/{organizationId}`                    | `getOrganization`                 |
 | `PATCH`  | `/organizations/{organizationId}`                    | `updateOrganization`              |
 | `GET`    | `/organizations/{organizationId}/members`            | `listOrganizationMembers`         |

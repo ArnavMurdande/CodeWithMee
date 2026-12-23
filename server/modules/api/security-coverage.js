@@ -145,7 +145,7 @@ declare(['acceptOrganizationInvitation'], {
   exposure: 'invitation_and_membership',
   scope: 'email_bound_invitation',
 });
-declare(['listProviderVerificationReviews', 'decideProviderVerification'], {
+declare(['listProviderVerificationReviews', 'decideProviderVerification', 'setProviderStatus'], {
   authorization: AUTHORIZATION_MODE.PLATFORM_PERMISSION,
   exposure: 'provider_review',
   permission: PERMISSION.ORGANIZATION_VERIFICATION_REVIEW,
@@ -160,6 +160,12 @@ declare(['getOrganization'], {
 declare(['updateOrganization'], {
   authorization: AUTHORIZATION_MODE.ORGANIZATION_PERMISSION,
   exposure: 'private_organization',
+  permission: PERMISSION.ORGANIZATION_UPDATE,
+  scope: 'organization',
+});
+declare(['archiveOrganization'], {
+  authorization: AUTHORIZATION_MODE.ORGANIZATION_PERMISSION,
+  exposure: 'organization_archive',
   permission: PERMISSION.ORGANIZATION_UPDATE,
   scope: 'organization',
 });
@@ -244,35 +250,62 @@ declare(['createChallenge', 'publishChallenge'], {
   exposure: 'challenge',
   scope: 'author',
 });
-declare(['runChallengeCode', 'submitChallengeCode', 'listChallengeSubmissions', 'getChallengeSubmission'], {
-  authorization: AUTHORIZATION_MODE.AUTHENTICATED,
-  exposure: 'submission',
-  scope: 'learner',
-});
+declare(
+  ['runChallengeCode', 'submitChallengeCode', 'listChallengeSubmissions', 'getChallengeSubmission'],
+  {
+    authorization: AUTHORIZATION_MODE.AUTHENTICATED,
+    exposure: 'submission',
+    scope: 'learner',
+  },
+);
 declare(['enrollInCourse', 'getCourseProgress', 'getLessonProgress', 'updateLessonProgress'], {
   authorization: AUTHORIZATION_MODE.AUTHENTICATED,
   exposure: 'progress',
   scope: 'learner',
 });
-declare([
-  'getProviderDashboard','listCourseStaff','setCourseStaffRole','getCourseStructure','replaceCourseStructure','getCourseRoster',
-  'updateCourseEnrollment','inviteCourseLearner','listAssignmentGrading','listQuizGrading','gradeQuizAttempt',
-  'gradeAssignmentSubmission','listPaymentReviews','getPaymentSettings','setPaymentSettings',
-  'reviewManualPayment','getProviderCourseAnalytics','exportProviderCourseAnalytics',
-], {
-  authorization: AUTHORIZATION_MODE.ORGANIZATION_PERMISSION,
-  exposure: 'provider_lms',
-  permission: PERMISSION.ORGANIZATION_READ_PRIVATE,
-  scope: 'organization_and_course',
-});
-declare([
-  'acceptCourseInvitation','submitCourseQuiz','submitCourseAssignment','createCoursePaymentOrder',
-  'attachCoursePaymentProof','getLearnerCourseResults',
-], {
-  authorization: AUTHORIZATION_MODE.AUTHENTICATED,
-  exposure: 'learner_lms',
-  scope: 'learner',
-});
+declare(
+  [
+    'getProviderDashboard',
+    'listCourseStaff',
+    'setCourseStaffRole',
+    'getCourseStructure',
+    'replaceCourseStructure',
+    'getCourseRoster',
+    'updateCourseEnrollment',
+    'inviteCourseLearner',
+    'listAssignmentGrading',
+    'listQuizGrading',
+    'gradeQuizAttempt',
+    'gradeAssignmentSubmission',
+    'listPaymentReviews',
+    'getPaymentSettings',
+    'setPaymentSettings',
+    'reviewManualPayment',
+    'getProviderCourseAnalytics',
+    'exportProviderCourseAnalytics',
+  ],
+  {
+    authorization: AUTHORIZATION_MODE.ORGANIZATION_PERMISSION,
+    exposure: 'provider_lms',
+    permission: PERMISSION.ORGANIZATION_READ_PRIVATE,
+    scope: 'organization_and_course',
+  },
+);
+declare(
+  [
+    'acceptCourseInvitation',
+    'submitCourseQuiz',
+    'submitCourseAssignment',
+    'createCoursePaymentOrder',
+    'attachCoursePaymentProof',
+    'getLearnerCourseResults',
+  ],
+  {
+    authorization: AUTHORIZATION_MODE.AUTHENTICATED,
+    exposure: 'learner_lms',
+    scope: 'learner',
+  },
+);
 
 const operationIds = new Set(operations.map((entry) => entry.id));
 const missing = [...operationIds].filter((operationId) => !coverage.has(operationId));

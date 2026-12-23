@@ -230,6 +230,74 @@ function createPostgresOrganizationRepository(pool) {
       });
     },
 
+    async setOrganizationVerificationStatus({
+      actorUserId,
+      organizationId,
+      reason,
+      status,
+      updatedAt,
+    }) {
+      return withPostgresTransaction(pool, async (client) => {
+        const current = await client.query(
+          `SELECT * FROM organizations WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+          [organizationId],
+        );
+        if (!current.rows[0]) return null;
+        const updated = await client.query(
+          `UPDATE organizations SET verification_status = $2, revision = revision + 1, updated_at = $3
+             WHERE id = $1 RETURNING *`,
+          [organizationId, status, updatedAt],
+        );
+        await client.query(
+          `INSERT INTO audit_events
+            (actor_user_id, organization_id, action, target_type, target_id, reason, source, before_state, after_state)
+           VALUES ($1, $2, 'provider.verification_status_changed', 'organization', $6, $3, 'provider_administration', $4::jsonb, $5::jsonb)`,
+          [
+            actorUserId,
+            organizationId,
+            reason,
+            JSON.stringify({ verificationStatus: current.rows[0].verification_status }),
+            JSON.stringify({ verificationStatus: status }),
+            organizationId,
+          ],
+        );
+        return organizationRecord(updated.rows[0]);
+      });
+    },
+
+    async archiveOrganization({ actorUserId, organizationId, reason, archivedAt }) {
+      return withPostgresTransaction(pool, async (client) => {
+        const current = await client.query(
+          'SELECT * FROM organizations WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',
+          [organizationId],
+        );
+        if (!current.rows[0]) return null;
+        const archived = await client.query(
+          `UPDATE organizations SET deleted_at=$2, verification_status='suspended',
+             slug=LEFT(slug, 46) || '-deleted-' || LEFT(REPLACE(id::text, '-', ''), 8), revision=revision+1, updated_at=$2
+           WHERE id=$1 RETURNING *`,
+          [organizationId, archivedAt],
+        );
+        await client.query(
+          `UPDATE organization_memberships SET status='revoked', revoked_at=$2, updated_at=$2 WHERE organization_id=$1`,
+          [organizationId, archivedAt],
+        );
+        await client.query(
+          `INSERT INTO audit_events (actor_user_id,organization_id,action,target_type,target_id,reason,source,before_state,after_state)
+           VALUES ($1,$2,'provider.organization_archived','organization',$6,$3,'provider_workspace',$4::jsonb,$5::jsonb)`,
+          [
+            actorUserId,
+            organizationId,
+            reason,
+            JSON.stringify({ deletedAt: null }),
+            JSON.stringify({ deletedAt: archivedAt }),
+            organizationId,
+          ],
+        );
+        return organizationRecord(archived.rows[0]);
+      });
+    },
+
     async consumeInvitation({ acceptedAt, email, invitationId, tokenHash, userId }) {
       return withPostgresTransaction(pool, async (client) => {
         const accepted = await client.query(

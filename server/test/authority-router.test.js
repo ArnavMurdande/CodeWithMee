@@ -158,6 +158,7 @@ test('authority HTTP workflow changes roles/status, revokes sessions, and expose
 
     const statusResponse = await fetch(`${baseUrl}/admin/users/target/status`, {
       body: JSON.stringify({
+        durationDays: 7,
         reason: 'Account suspended during investigation of a security report',
         revision: 2,
         status: 'suspended',
@@ -215,7 +216,7 @@ test('authority HTTP workflow denies stale authority, untrusted origins, and non
   });
 });
 
-test('authority HTTP workflow permanently deletes a user and retains the deletion audit event', async () => {
+test('authority HTTP workflow erases a user identity and retains anonymized activity and the deletion audit event', async () => {
   await withServer(async ({ baseUrl, repository }) => {
     const response = await fetch(`${baseUrl}/admin/users/target`, {
       body: JSON.stringify({
@@ -231,7 +232,10 @@ test('authority HTTP workflow permanently deletes a user and retains the deletio
     assert.equal(body.deletedUserId, 'target');
     assert.equal(body.revokedSessionCount, 1);
     assert.equal(body.auditEvent.action, 'account_delete');
-    assert.equal(repository.snapshot().users.some((entry) => entry.id === 'target'), false);
+    const erased = repository.snapshot().users.find((entry) => entry.id === 'target');
+    assert.equal(erased.displayName, 'Deleted User');
+    assert.equal(erased.status, 'deletion_pending');
+    assert.equal(erased.emailVerifiedAt, null);
   });
 });
 

@@ -190,7 +190,7 @@ function App() {
             <Route
               element={
                 <ProtectedRoute>
-                  {user?.platformRole === 'superadmin' ? (
+                  {['superadmin', 'moderator'].includes(user?.platformRole) ? (
                     <AdminDashboard />
                   ) : (
                     <Navigate replace to="/dashboard" />

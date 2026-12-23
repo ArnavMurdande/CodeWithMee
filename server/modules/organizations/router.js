@@ -97,6 +97,26 @@ function createOrganizationRouter({ config, identityService, service }) {
     },
   );
 
+  router.patch(
+    '/admin/providers/:organizationId/status',
+    requireTrustedOrigin,
+    authenticate,
+    operationContract('setProviderStatus'),
+    async (request, response, next) => {
+      try {
+        response.json({
+          organization: await service.setProviderStatus(
+            request.identityAuthentication,
+            request.params.organizationId,
+            request.body,
+          ),
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
   router.get(
     '/organizations/:organizationId',
     optionalAuthenticate,
@@ -124,6 +144,26 @@ function createOrganizationRouter({ config, identityService, service }) {
       try {
         response.json({
           organization: await service.updateOrganization(
+            request.identityAuthentication,
+            request.params.organizationId,
+            request.body,
+          ),
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.delete(
+    '/organizations/:organizationId',
+    requireTrustedOrigin,
+    authenticate,
+    operationContract('archiveOrganization'),
+    async (request, response, next) => {
+      try {
+        response.json({
+          organization: await service.archiveOrganization(
             request.identityAuthentication,
             request.params.organizationId,
             request.body,

@@ -16,6 +16,9 @@ function userRecord(row) {
     id: row.id,
     platformRole: row.platform_role,
     status: row.status,
+    suspendedAt: row.suspended_at || null,
+    suspendedByUserId: row.suspended_by_user_id || null,
+    suspensionExpiresAt: row.suspension_expires_at || null,
     updatedAt: row.updated_at,
     username: row.username,
   };
@@ -106,6 +109,64 @@ function duplicateIdentityError(error) {
   return error;
 }
 
+async function reactivateIfSuspensionExpired(pool, row) {
+  if (!row || row.status !== 'suspended' || !row.suspension_expires_at) {
+    return row;
+  }
+  const now = new Date();
+  if (new Date(row.suspension_expires_at) > now) {
+    return row;
+  }
+  const result = await pool.query(
+    `UPDATE users
+        SET status = 'active',
+            suspended_at = NULL,
+            suspension_expires_at = NULL,
+            suspended_by_user_id = NULL,
+            authority_revision = authority_revision + 1,
+            updated_at = $2
+      WHERE id = $1 AND status = 'suspended' AND suspension_expires_at <= $2
+      RETURNING *`,
+    [row.id, now],
+  );
+  if (result.rows[0]) {
+    await pool
+      .query(
+        `INSERT INTO audit_events
+          (id, actor_user_id, actor_session_id, organization_id, action, target_type,
+           target_id, request_id, reason, source, operator_ref, before_state,
+           after_state, operation_key, occurred_at, created_at)
+         VALUES
+          (gen_random_uuid(), NULL, NULL, NULL, 'account_suspension_expired', 'user',
+           $1, NULL, 'Automatic reactivation: temporary suspension duration expired.', 'system',
+           'system_timer', $2::jsonb, $3::jsonb, NULL, $4, $4)`,
+        [
+          row.id,
+          JSON.stringify({
+            authorityRevision: row.authority_revision,
+            platformRole: row.platform_role,
+            status: row.status,
+            suspendedAt: row.suspended_at ? new Date(row.suspended_at).toISOString() : null,
+            suspensionExpiresAt: row.suspension_expires_at
+              ? new Date(row.suspension_expires_at).toISOString()
+              : null,
+          }),
+          JSON.stringify({
+            authorityRevision: result.rows[0].authority_revision,
+            platformRole: result.rows[0].platform_role,
+            status: result.rows[0].status,
+            suspendedAt: null,
+            suspensionExpiresAt: null,
+          }),
+          now,
+        ],
+      )
+      .catch(() => undefined);
+    return result.rows[0];
+  }
+  return row;
+}
+
 function createPostgresIdentityRepository(pool) {
   requirePostgresPool(pool);
   return Object.freeze({
@@ -122,10 +183,10 @@ function createPostgresIdentityRepository(pool) {
               user.email,
               user.email,
               user.displayName,
-              user.username,
+              user.username || null,
               user.status,
               user.platformRole,
-              user.emailVerifiedAt,
+              user.emailVerifiedAt || null,
             ],
           );
           const createdIdentity = await client.query(
@@ -154,12 +215,14 @@ function createPostgresIdentityRepository(pool) {
       const result = await pool.query('SELECT * FROM users WHERE email_normalized = $1', [
         normalizedEmail,
       ]);
-      return userRecord(result.rows[0]);
+      const row = await reactivateIfSuspensionExpired(pool, result.rows[0]);
+      return userRecord(row);
     },
 
     async findUserById(userId) {
       const result = await pool.query('SELECT * FROM users WHERE id = $1', [userId]);
-      return userRecord(result.rows[0]);
+      const row = await reactivateIfSuspensionExpired(pool, result.rows[0]);
+      return userRecord(row);
     },
 
     async findIdentity(provider, providerSubject) {
@@ -307,7 +370,10 @@ function createPostgresIdentityRepository(pool) {
     },
 
     async getPrivacySettings(userId) {
-      const result = await pool.query('SELECT privacy_settings FROM social_profiles WHERE user_id=$1', [userId]);
+      const result = await pool.query(
+        'SELECT privacy_settings FROM social_profiles WHERE user_id=$1',
+        [userId],
+      );
       return result.rows[0]?.privacy_settings || null;
     },
 
